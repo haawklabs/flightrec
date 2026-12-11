@@ -25,6 +25,9 @@ The `Submodules build without replace` CI job builds each submodule against the 
 ## Steps
 
 1. Check that every issue in the milestone is closed or moved to the next one.
+   Review open security reports and dependency alerts using the
+   [security review guidance](security-review.md). Record affected and fixed
+   versions for security fixes without disclosing an unresolved private report.
 2. Open a PR titled `chore: release vX.Y.Z` that:
    - renames `## [Unreleased]` in `CHANGELOG.md` to `## [vX.Y.Z] - YYYY-MM-DD`, listing breaking changes first;
    - regenerates the numbers in `README.md` if the hot path changed.
@@ -55,3 +58,12 @@ The `Submodules build without replace` CI job builds each submodule against the 
 
 7. Request the new version on pkg.go.dev so the documentation is indexed.
 8. Close the milestone.
+
+## Distribution integrity
+
+Publish source and release assets through GitHub over HTTPS. Install Go modules
+with the normal Go proxy and checksum database verification enabled. Do not
+disable verification to work around a checksum mismatch; investigate it first.
+Do not retrieve checksums over plain HTTP and treat them as trusted verification
+data. If publishing a checksum file, deliver it through HTTPS alongside the
+release; a checksum alone does not authenticate its publisher.

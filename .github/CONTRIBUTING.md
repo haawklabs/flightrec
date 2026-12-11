@@ -51,6 +51,7 @@ For benchmark comparisons, run each side with `-count=10` and compare with [benc
 - Fill in the PR template: what and why, the issue it closes, and how it was tested.
 - Add an entry of one or two lines under `## [Unreleased]` in `CHANGELOG.md`, unless the change is invisible to users; detail belongs in the PR.
 - A bug fix includes a test that fails without the fix.
+- For changes to input handling, authentication, logging or file access, follow the [security review checklist](../docs/security-review.md).
 - Resolve every review thread before merge. PRs are squash-merged.
 
 ## Governance

@@ -40,6 +40,41 @@ stop := rec.StartNotifier(ctx, n, flightrec.WithSigningKey(key))
 
   For NATS, publish and subscribe permissions on the notifier's subject only.
 
+### Cryptographic boundaries
+
+Notifier authentication calls Go's `crypto/hmac` and `crypto/sha256`. The
+project-specific envelope authenticates the encoded payload and timestamp; it
+does not encrypt them. Use TLS on the broker connection for confidentiality.
+Using a standard MAC does not establish independent review of the envelope or
+its replay handling.
+
+Provision the shared signing key once using a cryptographically secure generator,
+then distribute it through a secret store. For example, generate and encode a key
+with Go's standard library:
+
+```go
+key := make([]byte, 32)
+if _, err := rand.Read(key); err != nil { // crypto/rand
+    return err
+}
+encoded := base64.StdEncoding.EncodeToString(key) // encoding/base64
+// Store encoded in the secret store; do not log it.
+```
+
+Decode that value before passing it to `WithSigningKey`. Do not generate a
+different key in every service at startup, or use a password as the key. The
+library rejects signing and verification keys shorter than 32 bytes.
+
+The notifier performs no key agreement and does not provide forward secrecy.
+Compromise of a shared key permits forging notices until that key is removed from
+every receiver. TLS settings and any transport-level forward secrecy belong to
+the caller's HTTP, gRPC or broker client configuration.
+
+Trace IDs are correlation identifiers, not authentication tokens, keys or nonces.
+Their generator uses a pooled `math/rand/v2.ChaCha8` seeded from `crypto/rand`.
+Do not use trace IDs to authorize access. Notifier origin IDs and journal file IDs
+use `crypto/rand`; reconnect jitter uses `math/rand/v2` and has no security role.
+
 ## Sensitive data in logs
 
 flightrec writes what your code logs, through the handler you pass as `Next`, so redaction you do there (`HandlerOptions.ReplaceAttr`, `slog.LogValuer` on your types) applies to flushed records as it does to any other. Two features copy values instead of keeping references:
