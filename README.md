@@ -6,7 +6,8 @@
 [![Go Reference](https://pkg.go.dev/badge/github.com/haawklabs/flightrec.svg)](https://pkg.go.dev/github.com/haawklabs/flightrec)
 [![Release](https://img.shields.io/github/v/release/haawklabs/flightrec?sort=semver)](https://github.com/haawklabs/flightrec/releases)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
-[![OpenSSF Scorecard](https://api.securityscorecards.dev/projects/github.com/haawklabs/flightrec/badge)](https://scorecard.dev/viewer/?uri=github.com/haawklabs/flightrec)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/haawklabs/flightrec/badge)](https://scorecard.dev/viewer/?uri=github.com/haawklabs/flightrec)
+[![OpenSSF Best Practices](https://www.bestpractices.dev/projects/18010/badge)](https://www.bestpractices.dev/projects/18010)
 
 <p align="center">
   <img src="docs/media/walkthrough.svg" alt="flightrec walkthrough: the problem, how per-request buffering works, cross-service flush, crash recovery and OpenTelemetry spans" width="100%">
