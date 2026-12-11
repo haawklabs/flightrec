@@ -12,7 +12,7 @@ flightrec is owned by the [haawklabs](https://github.com/haawklabs) GitHub organ
 
 - Every change reaches `main` through a pull request.
 - A pull request merges only when CI passes and every review thread is resolved. Pull requests are squash-merged.
-- A pull request from a contributor needs approval from a maintainer. While there is only one maintainer, the maintainer's own pull requests are merged after CI passes and a self-review.
+- Every pull request, including a maintainer's own, needs an approving review from someone with write access other than its author. A new push dismisses earlier approvals, and the latest push must be approved by someone other than the person who pushed it.
 - Releases follow [RELEASING.md](docs/RELEASING.md). Tags are never moved or deleted.
 
 ## Security response
