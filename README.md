@@ -187,6 +187,15 @@ Other limits are listed in [docs/reference.md](docs/reference.md#limits). Before
 | OpenTelemetry Collector tail sampling | Trace-aware decisions across services | Drops healthy detail inside the process, before it is serialized or sent |
 | `runtime/trace.FlightRecorder` | Low-overhead recording of Go runtime events | Records application logs, not scheduler and GC events |
 
+## Security
+
+- **Dependencies:** the core module `github.com/haawklabs/flightrec` uses only the Go standard library; its [go.mod](go.mod) has no `require` lines. Integrations that need a dependency (gRPC, OpenTelemetry, Redis, NATS) are separate modules.
+- **Data it touches:** the log records you pass to it, held in memory per request and written to your own `slog.Handler`. With `StartJournal`, buffered records are also written to a journal file created with mode 0600. With `StartNotifier`, trace IDs and flush reasons are sent over the notifier you provide (Redis, NATS or in-memory).
+- **Secure defaults:** request headers and gRPC metadata do not choose trace IDs, responses carry no flush marker, and `StartNotifier` refuses to start without `WithSigningKey` (HMAC-SHA256) or an explicit `WithoutSigning()`. See [Running flightrec safely](docs/security.md).
+- **Reporting a vulnerability:** use [private vulnerability reporting](https://github.com/haawklabs/flightrec/security/advisories/new). Receipt is acknowledged within 2 working days; see the [security policy](.github/SECURITY.md).
+- **Verifying releases:** releases are annotated git tags that are never moved or deleted. `go get` checks every module version against the [Go checksum database](https://sum.golang.org), so a downloaded version matches what every other user gets.
+- **CI:** every change runs CodeQL, `govulncheck` on each module, short fuzzing runs of the parsers that read untrusted input, and tests with the race detector; [OpenSSF Scorecard](https://scorecard.dev/viewer/?uri=github.com/haawklabs/flightrec) runs on every push to `main` and weekly.
+
 ## Stability
 
 flightrec follows semantic versioning. Before 1.0, a minor release may change the API; such changes are listed first in the [changelog](CHANGELOG.md).
@@ -201,7 +210,7 @@ flightrec follows semantic versioning. Before 1.0, a minor release may change th
 
 ## Contributing
 
-See [CONTRIBUTING.md](.github/CONTRIBUTING.md). To report a vulnerability, follow the [security policy](.github/SECURITY.md).
+See [CONTRIBUTING.md](.github/CONTRIBUTING.md). To report a vulnerability, follow the [security policy](.github/SECURITY.md). The project's [governance](GOVERNANCE.md) and [maintainers](MAINTAINERS.md) are documented.
 
 ## License
 
