@@ -53,6 +53,10 @@ For benchmark comparisons, run each side with `-count=10` and compare with [benc
 - A bug fix includes a test that fails without the fix.
 - Resolve every review thread before merge. PRs are squash-merged.
 
+## Governance
+
+How decisions are made and reviewed is described in [GOVERNANCE.md](../GOVERNANCE.md); the maintainers are listed in [MAINTAINERS.md](../MAINTAINERS.md).
+
 ## Releases
 
 Maintainers follow [RELEASING.md](../docs/RELEASING.md).

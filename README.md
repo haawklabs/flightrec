@@ -200,7 +200,7 @@ flightrec follows semantic versioning. Before 1.0, a minor release may change th
 
 ## Contributing
 
-See [CONTRIBUTING.md](.github/CONTRIBUTING.md). To report a vulnerability, follow the [security policy](.github/SECURITY.md).
+See [CONTRIBUTING.md](.github/CONTRIBUTING.md). To report a vulnerability, follow the [security policy](.github/SECURITY.md). The project's [governance](GOVERNANCE.md) and [maintainers](MAINTAINERS.md) are documented.
 
 ## License
 
