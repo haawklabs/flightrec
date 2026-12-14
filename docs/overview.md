@@ -27,6 +27,7 @@ flightrec wraps the `slog.Handler` you already use, so existing log calls, forma
 {"level":"ERROR","msg":"payment provider timed out","flightrec.trace_id":"req-1042","attempt":3}
 {"level":"DEBUG","msg":"loaded cart","flightrec.trace_id":"req-1042","flightrec.flush_reason":"error_log","items":3}
 {"level":"DEBUG","msg":"reserved inventory","flightrec.trace_id":"req-1042","flightrec.flush_reason":"error_log","warehouse":"eu-central-1"}
+{"level":"INFO","msg":"calling payment provider","flightrec.trace_id":"req-1042","flightrec.flush_reason":"error_log","provider":"stripe"}
 ```
 
 Against always-on debug logging, a healthy request costs about 32% less CPU and writes one line. See [benchmarks](benchmarks.md) for the method and the full numbers.
