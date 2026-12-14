@@ -202,6 +202,8 @@ flightrec follows semantic versioning. Before 1.0, a minor release may change th
 
 ## Documentation
 
+The guides below are also published at [docs.haawklabs.com/flightrec](https://docs.haawklabs.com/flightrec/overview/).
+
 - [API reference](https://pkg.go.dev/github.com/haawklabs/flightrec)
 - [Reference: options, trace IDs, log attributes, flush reasons, limits](docs/reference.md)
 - [Keep logs across services](docs/cross-service.md) and [Survive a hard kill](docs/crash-recovery.md)
