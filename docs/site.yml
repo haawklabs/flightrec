@@ -1,0 +1,22 @@
+# Pages published on docs.haawklabs.com/flightrec/, in sidebar order. Pages not listed stay on GitHub only.
+# The site rewrites links between listed pages; links to anything else go to GitHub.
+title: flightrec
+description: Debug logs for the requests that fail. One line for the ones that don't.
+sections:
+  - title: Get started
+    pages:
+      - { path: overview.md, slug: overview }
+      - { path: quickstart.md, slug: quickstart }
+  - title: Guides
+    pages:
+      - { path: cross-service.md, slug: cross-service }
+      - { path: crash-recovery.md, slug: crash-recovery }
+      - { path: security.md, slug: security }
+      - { path: troubleshooting.md, slug: troubleshooting }
+  - title: Reference
+    pages:
+      - { path: reference.md, slug: reference }
+      - { path: benchmarks.md, slug: benchmarks }
+  - title: Concepts
+    pages:
+      - { path: design.md, slug: design }
