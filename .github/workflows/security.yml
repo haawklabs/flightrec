@@ -56,3 +56,30 @@ jobs:
           repo-checkout: false
           go-version-input: 1.27.x
           work-dir: ${{ matrix.module }}
+
+  license:
+    name: License compliance
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify submodule LICENSE files and Go SPDX headers
+        run: |
+          set -euo pipefail
+          for m in grpcflightrec otelflightrec notifier/redisnotifier notifier/natsnotifier; do
+            if [ ! -f "$m/LICENSE" ] || ! cmp -s LICENSE "$m/LICENSE"; then
+              echo "::error file=$m/LICENSE::$m/LICENSE must exist and match the root LICENSE."
+              exit 1
+            fi
+          done
+          missing=0
+          while IFS= read -r f; do
+            if ! head -n 5 "$f" | grep -qx '// SPDX-License-Identifier: Apache-2.0'; then
+              echo "::error file=$f::Missing '// SPDX-License-Identifier: Apache-2.0' header."
+              missing=1
+            fi
+          done < <(git ls-files '*.go')
+          exit "$missing"
