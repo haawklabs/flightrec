@@ -12,14 +12,23 @@ services:
     build: { context: ../.., dockerfile: examples/cross-service/Dockerfile }
     command: ["-role", "inventory", "-listen", ":8080", "-redis", "redis:6379"]
     depends_on: [redis]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
 
   orders:
     build: { context: ../.., dockerfile: examples/cross-service/Dockerfile }
     command: ["-role", "orders", "-listen", ":8080", "-next", "http://inventory:8080", "-redis", "redis:6379"]
     depends_on: [redis, inventory]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
 
   gateway:
     build: { context: ../.., dockerfile: examples/cross-service/Dockerfile }
     command: ["-role", "gateway", "-listen", ":8080", "-next", "http://orders:8080", "-redis", "redis:6379"]
     depends_on: [redis, orders]
-    ports: ["8081:8080"]
+    ports: ["127.0.0.1:8081:8080"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
