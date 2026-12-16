@@ -70,6 +70,35 @@ func ExampleNew() {
 	// trace=req-failed msg="loaded cart" reason=payment mismatch dropped=<nil>
 }
 
+// The cap-drop counter is separate from the records discarded when a healthy
+// request finishes without needing to replay its buffer.
+func ExampleRecorder_Stats() {
+	const limit = 1 << 10 // bytes per request
+	rec := flightrec.New(flightrec.Options{
+		Next:        slog.DiscardHandler,
+		MaxPerScope: limit,
+	})
+	logger := slog.New(rec)
+	oversized := strings.Repeat("x", limit+1)
+
+	handler := flightrec.HTTPMiddleware(rec)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		logger.DebugContext(r.Context(), "loaded items")
+		logger.DebugContext(r.Context(), oversized)
+		logger.DebugContext(r.Context(), oversized)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/items", nil))
+
+	stats := rec.Stats()
+	fmt.Println("requests:", stats.ScopesStarted)
+	fmt.Println("over-cap drops:", stats.RecordsDroppedPerScopeCap)
+	fmt.Println("healthy drops:", stats.RecordsHealthyDropped)
+	// Output:
+	// requests: 1
+	// over-cap drops: 2
+	// healthy drops: 1
+}
+
 func ExampleStartScope() {
 	var buf bytes.Buffer
 	rec := flightrec.New(flightrec.Options{
