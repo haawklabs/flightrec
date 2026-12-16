@@ -4,6 +4,9 @@ All notable changes to `flightrec` are documented in this file. This project adh
 
 ## [Unreleased]
 
+### Added
+- Add a runnable `Recorder.Stats` example showing per-request cap drops separately from healthy-request drops.
+
 ### Security
 - Raise `golang.org/x/net` to v0.64.0 in `grpcflightrec` and the OTLP benchmark module to include fixes for GO-2026-7051 and GO-2026-7052. The update also raises its required `x/sys` and `x/text` dependencies.
 
