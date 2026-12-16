@@ -105,7 +105,7 @@ jobs:
               exit 1
             fi
           done
-          for i in $(seq 1 "$RUNS"); do
+          for ((i = 1; i <= RUNS; i++)); do
             for side in base head; do
               (cd "/tmp/$side/$MODULE" && "/tmp/$side.test" -test.run '^$' -test.bench . -test.benchmem -test.count 1) >> "$side.txt"
             done
