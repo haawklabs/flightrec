@@ -4,18 +4,22 @@ on:
   pull_request:
     types: [opened, edited, synchronize, reopened, labeled, unlabeled]
     branches: [main]
+  # Both jobs need pull request data, so they are skipped in the merge queue. A
+  # skipped job counts as passed for the required "pr title" check.
+  merge_group:
 
 permissions:
   contents: read
   pull-requests: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
   title:
     name: pr title
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -49,7 +53,7 @@ jobs:
     name: changelog
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    if: ${{ !contains(github.event.pull_request.labels.*.name, 'skip-changelog') }}
+    if: ${{ github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'skip-changelog') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
