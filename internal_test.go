@@ -432,3 +432,29 @@ func (nopNotifier) Subscribe(ctx context.Context, _ func([]byte)) error {
 	<-ctx.Done()
 	return nil
 }
+
+func TestStopNotifierClearsSigningKeys(t *testing.T) {
+	primary := []byte("0123456789abcdef0123456789abcdef")
+	secondary := []byte("fedcba9876543210fedcba9876543210")
+	origPrimary := string(primary)
+	origSecondary := string(secondary)
+
+	rec := New(Options{Next: slog.DiscardHandler})
+	stop := rec.StartNotifier(context.Background(), nopNotifier{}, WithSigningKey(primary, secondary))
+	hub := rec.state.hub.Load()
+	if hub == nil || len(hub.keys) != 2 {
+		t.Fatalf("expected 2 signing keys on hub, got %v", hub)
+	}
+	stop()
+
+	for i, k := range hub.keys {
+		for j, b := range k {
+			if b != 0 {
+				t.Fatalf("hub.keys[%d][%d] = %d, want 0 after stop", i, j, b)
+			}
+		}
+	}
+	if string(primary) != origPrimary || string(secondary) != origSecondary {
+		t.Fatal("stop modified caller key slices")
+	}
+}
