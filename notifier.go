@@ -174,6 +174,9 @@ func (r *Recorder) StartNotifier(ctx context.Context, n Notifier, opts ...Notifi
 func (h *notifierHub) stop() {
 	h.cancel()
 	h.wg.Wait()
+	for _, k := range h.keys {
+		clear(k)
+	}
 }
 
 func newOriginID() string {
