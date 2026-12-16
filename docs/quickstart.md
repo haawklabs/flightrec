@@ -43,15 +43,28 @@ func main() {
 
 The three changes are: create the recorder around your handler, set it as the default logger, wrap your router. Log with the `...Context` functions so each record is tied to its request.
 
-## Keep a request that did not fail
+<a id="keep-a-request-that-did-not-fail" name="keep-a-request-that-did-not-fail"></a>
 
-Call `Flush` anywhere in the request. The reason appears on every flushed record.
+## Keep requests that succeed but are wrong
+
+A request can return HTTP 200 even when something is wrong. Use `flightrec.Flush` to keep the buffered logs when a check in your application finds a mismatch that does not change the HTTP response.
 
 ```go
-if order.Total != charged {
-	flightrec.Flush(ctx, "payment mismatch")
+func inventoryCount(expected, scanned int) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		ctx := r.Context()
+		slog.DebugContext(ctx, "checked inventory", "expected", expected, "scanned", scanned)
+		if scanned != expected {
+			flightrec.Flush(ctx, "inventory count mismatch")
+		}
+		w.WriteHeader(http.StatusOK)
+	}
 }
 ```
+
+Register the handler on the router above with `mux.Handle("/inventory-count", inventoryCount(12, 11))`. Both a match and a mismatch return HTTP 200. On a mismatch, the middleware writes the buffered records when the request ends, with `flightrec.flush_reason` set to `"inventory count mismatch"`. If the counts match and no other trigger fires, the usual healthy-request summary is written instead.
+
+Call `Flush` before the request scope ends. After a healthy request ends, its buffer is normally discarded. If you enabled `Options.Retain` and still have the request's trace ID, call `Recorder.FlushTrace(ctx, traceID, reason)` while the buffer is still retained. If a reconciliation job finds the mismatch after that window, log it in the job; it cannot recover the original request's buffer.
 
 ## Background jobs and queue consumers
 
