@@ -4,8 +4,9 @@ FROM golang:1.27@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b06036
 WORKDIR /src
 COPY . .
 WORKDIR /src/examples/cross-service
-RUN CGO_ENABLED=0 go build -o /cross-service .
+RUN CGO_ENABLED=0 go build -trimpath -o /cross-service .
 
 FROM gcr.io/distroless/static-debian12@sha256:d75cdd72874d4790092fcb1b058493ecf6bb5bf2b2b897045b00ff01d91843f2
 COPY --from=build /cross-service /cross-service
+USER 65532:65532
 ENTRYPOINT ["/cross-service"]
