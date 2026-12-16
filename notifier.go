@@ -132,6 +132,16 @@ func (r *Recorder) StartNotifier(ctx context.Context, n Notifier, opts ...Notifi
 	if len(cfg.keys) == 0 && !cfg.unsigned {
 		panic("flightrec: StartNotifier needs WithSigningKey, or WithoutSigning for a trusted channel")
 	}
+	// Deep-copy keys per hub before stopping any previous notifier so that
+	// sharing a WithSigningKey option across StartNotifier calls or recorders
+	// cannot let one hub's stop() zero another hub's keys.
+	var keys [][]byte
+	if len(cfg.keys) > 0 {
+		keys = make([][]byte, len(cfg.keys))
+		for i, k := range cfg.keys {
+			keys[i] = bytes.Clone(k)
+		}
+	}
 	st := r.state
 	st.hubMu.Lock()
 	defer st.hubMu.Unlock()
@@ -143,7 +153,7 @@ func (r *Recorder) StartNotifier(ctx context.Context, n Notifier, opts ...Notifi
 		st:        st,
 		n:         n,
 		origin:    newOriginID(),
-		keys:      cfg.keys,
+		keys:      keys,
 		outbox:    make(chan notify.Notice, notifierQueueSize),
 		inbox:     make(chan notify.Notice, notifierQueueSize),
 		publish:   notify.NewTokenBucket(notifierPublishRate, notifierPublishBurst, st.now),

@@ -87,7 +87,7 @@ func (j *File) Close(zero bool) error {
 }
 
 // ErrNotPrivate means a journal file is not a regular file owned by the
-// current user with a single link and no group or other permission bits set.
+// current user with a single link and no other-user permission bits set.
 var ErrNotPrivate = errors.New("journal: not a regular file owned by the current user")
 
 // ReadFile reads a journal file without mapping it, after checking that it
@@ -271,10 +271,11 @@ func Discard(path string) error {
 }
 
 // private reports whether fi is a regular file owned by the current user with
-// a single link and no group or other permission bits set.
+// a single link and no other-user permission bits set (group bits are
+// allowed so Kubernetes fsGroup volumes keep working).
 func private(fi os.FileInfo) bool {
 	st, ok := fi.Sys().(*syscall.Stat_t)
-	return ok && fi.Mode().IsRegular() && fi.Mode().Perm()&0o077 == 0 && int(st.Uid) == os.Getuid() && st.Nlink == 1
+	return ok && fi.Mode().IsRegular() && fi.Mode().Perm()&0o007 == 0 && int(st.Uid) == os.Getuid() && st.Nlink == 1
 }
 
 // AcquireLock creates the lock file at path if needed (mode 0600, never

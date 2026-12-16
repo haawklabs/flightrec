@@ -458,3 +458,37 @@ func TestStopNotifierClearsSigningKeys(t *testing.T) {
 		t.Fatal("stop modified caller key slices")
 	}
 }
+
+func TestSharedSigningKeyOptionIsolatedAcrossNotifiers(t *testing.T) {
+	key := []byte("0123456789abcdef0123456789abcdef")
+	origKey := string(key)
+	opt := WithSigningKey(key)
+
+	// Case 1: calling StartNotifier twice on the same recorder with the same
+	// option stops the first hub without clearing the second hub's key.
+	rec1 := New(Options{Next: slog.DiscardHandler})
+	rec1.StartNotifier(context.Background(), nopNotifier{}, opt)
+	firstHub := rec1.state.hub.Load()
+	stop1 := rec1.StartNotifier(context.Background(), nopNotifier{}, opt)
+	secondHub := rec1.state.hub.Load()
+	for i, b := range firstHub.keys[0] {
+		if b != 0 {
+			t.Fatalf("first hub key byte %d = %d, want 0", i, b)
+		}
+	}
+	if string(secondHub.keys[0]) != origKey {
+		t.Fatalf("second hub key after restart = %q, want %q", secondHub.keys[0], origKey)
+	}
+
+	// Case 2: two recorders share the same option; stopping one leaves the
+	// other's key intact.
+	rec2 := New(Options{Next: slog.DiscardHandler})
+	stop2 := rec2.StartNotifier(context.Background(), nopNotifier{}, opt)
+	defer stop2()
+	otherHub := rec2.state.hub.Load()
+
+	stop1()
+	if string(otherHub.keys[0]) != origKey {
+		t.Fatalf("other recorder hub key after stop1 = %q, want %q", otherHub.keys[0], origKey)
+	}
+}

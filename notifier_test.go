@@ -475,3 +475,46 @@ func TestSignedNotifier(t *testing.T) {
 	failRequest(c, "t-sig")
 	eventually(t, "b to flush on the signed notice", func() bool { return b.rec.Stats().RemoteFlushes == 1 })
 }
+
+// TestSignedNotifierSharedOptionAcrossStop checks that reusing one
+// WithSigningKey option across StartNotifier calls or recorders does not
+// clear the running notifier's key when another notifier stops.
+func TestSignedNotifierSharedOptionAcrossStop(t *testing.T) {
+	key := []byte("0123456789abcdef0123456789abcdef")
+	opt := flightrec.WithSigningKey(key)
+	zeroKey := make([]byte, 32)
+	bus := memnotifier.New()
+
+	newNode := func() *node {
+		nd := &node{out: &syncBuffer{}}
+		nd.rec = flightrec.New(flightrec.Options{Next: slog.NewJSONHandler(nd.out, nil), BufferLeveler: slog.LevelDebug, Retain: time.Minute})
+		nd.log = slog.New(nd.rec)
+		return nd
+	}
+
+	// Restart on the same recorder with the same option value.
+	a := newNode()
+	a.rec.StartNotifier(context.Background(), bus, opt)
+	t.Cleanup(a.rec.StartNotifier(context.Background(), bus, opt))
+
+	// Second recorder sharing opt, stopped immediately.
+	b := newNode()
+	stopB := b.rec.StartNotifier(context.Background(), bus, opt)
+	stopB()
+
+	// Sender with the real key and forger with 32 zero bytes.
+	realSender := newNode()
+	t.Cleanup(realSender.rec.StartNotifier(context.Background(), bus, opt))
+	zeroForger := newNode()
+	t.Cleanup(zeroForger.rec.StartNotifier(context.Background(), bus, flightrec.WithSigningKey(zeroKey)))
+	listening(t, bus, 3)
+
+	healthyRequest(a.rec, a.log, "t-shared-opt", "a: retained")
+	failRequest(zeroForger, "t-shared-opt")
+	eventually(t, "a to reject all-zero forged notice", func() bool { return a.rec.Stats().NotifierRejected >= 1 })
+	if got := a.rec.Stats().RemoteFlushes; got != 0 {
+		t.Fatalf("all-zero forged notice flushed a (%d)", got)
+	}
+	failRequest(realSender, "t-shared-opt")
+	eventually(t, "a to flush on real-key notice", func() bool { return a.rec.Stats().RemoteFlushes == 1 })
+}

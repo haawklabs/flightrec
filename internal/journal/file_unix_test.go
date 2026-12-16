@@ -172,10 +172,10 @@ func TestAcquireLockRefusesForeignFiles(t *testing.T) {
 	}
 }
 
-func TestRejectsNonPrivateModeAndHardLinks(t *testing.T) {
+func TestRejectsWorldAccessibleAndHardLinks(t *testing.T) {
 	dir := t.TempDir()
 
-	// A lock file with group or world permissions is refused.
+	// A lock file with world/other permission bits is refused.
 	lock := filepath.Join(dir, "world.lock")
 	if err := os.WriteFile(lock, nil, 0o600); err != nil {
 		t.Fatal(err)
@@ -187,9 +187,9 @@ func TestRejectsNonPrivateModeAndHardLinks(t *testing.T) {
 		t.Errorf("0644 lock file: %v, want ErrNotPrivate", err)
 	}
 
-	// A real journal with group-readable permissions is refused by ReadFile,
+	// A journal with world-readable permissions is refused by ReadFile,
 	// OpenRecovering, and Classify.
-	jpath := filepath.Join(dir, "group.journal")
+	jpath := filepath.Join(dir, "world.journal")
 	j, err := Create(jpath, Header{Size: MinSize(1), Stripes: 1, Salt: 7})
 	if err != nil {
 		t.Fatal(err)
@@ -197,20 +197,28 @@ func TestRejectsNonPrivateModeAndHardLinks(t *testing.T) {
 	if err := j.Close(false); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chmod(jpath, 0o640); err != nil {
+	if err := os.Chmod(jpath, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := ReadFile(jpath, 1<<30); !errors.Is(err, ErrNotPrivate) {
-		t.Errorf("ReadFile on 0640 journal: %v, want ErrNotPrivate", err)
+		t.Errorf("ReadFile on 0644 journal: %v, want ErrNotPrivate", err)
 	}
 	if _, err := OpenRecovering(jpath, 1<<30); !errors.Is(err, ErrNotPrivate) {
-		t.Errorf("OpenRecovering on 0640 journal: %v, want ErrNotPrivate", err)
+		t.Errorf("OpenRecovering on 0644 journal: %v, want ErrNotPrivate", err)
 	}
 	if got := Classify(jpath); got != ClassOther {
-		t.Errorf("Classify on 0640 journal: %v, want ClassOther", got)
+		t.Errorf("Classify on 0644 journal: %v, want ClassOther", got)
 	}
 
-	// A hard-linked journal with mode 0600 is also refused by ReadFile.
+	// Group bits (as applied by Kubernetes fsGroup volumes) stay accepted.
+	if err := os.Chmod(jpath, 0o660); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadFile(jpath, 1<<30); err != nil {
+		t.Errorf("ReadFile on 0660 journal: %v, want nil", err)
+	}
+
+	// A hard-linked journal with mode 0600 is refused by ReadFile.
 	if err := os.Chmod(jpath, 0o600); err != nil {
 		t.Fatal(err)
 	}
