@@ -8,6 +8,7 @@ All notable changes to `flightrec` are documented in this file. This project adh
 - Add a runnable `Recorder.Stats` example showing per-request cap drops separately from healthy-request drops.
 
 ### Security
+- Reject world-accessible journal and lock files (any other-user permission bits set) and hard-linked files in `ReadFile`, and zero each notifier hub's copy of its signing keys when that notifier stops.
 - Raise `golang.org/x/net` to v0.64.0 in `grpcflightrec` and the OTLP benchmark module to include fixes for GO-2026-7051 and GO-2026-7052. The update also raises its required `x/sys` and `x/text` dependencies.
 
 ### Documentation

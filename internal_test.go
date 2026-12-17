@@ -432,3 +432,63 @@ func (nopNotifier) Subscribe(ctx context.Context, _ func([]byte)) error {
 	<-ctx.Done()
 	return nil
 }
+
+func TestStopNotifierClearsSigningKeys(t *testing.T) {
+	primary := []byte("0123456789abcdef0123456789abcdef")
+	secondary := []byte("fedcba9876543210fedcba9876543210")
+	origPrimary := string(primary)
+	origSecondary := string(secondary)
+
+	rec := New(Options{Next: slog.DiscardHandler})
+	stop := rec.StartNotifier(context.Background(), nopNotifier{}, WithSigningKey(primary, secondary))
+	hub := rec.state.hub.Load()
+	if hub == nil || len(hub.keys) != 2 {
+		t.Fatalf("expected 2 signing keys on hub, got %v", hub)
+	}
+	stop()
+
+	for i, k := range hub.keys {
+		for j, b := range k {
+			if b != 0 {
+				t.Fatalf("hub.keys[%d][%d] = %d, want 0 after stop", i, j, b)
+			}
+		}
+	}
+	if string(primary) != origPrimary || string(secondary) != origSecondary {
+		t.Fatal("stop modified caller key slices")
+	}
+}
+
+func TestSharedSigningKeyOptionIsolatedAcrossNotifiers(t *testing.T) {
+	key := []byte("0123456789abcdef0123456789abcdef")
+	origKey := string(key)
+	opt := WithSigningKey(key)
+
+	// Case 1: calling StartNotifier twice on the same recorder with the same
+	// option stops the first hub without clearing the second hub's key.
+	rec1 := New(Options{Next: slog.DiscardHandler})
+	rec1.StartNotifier(context.Background(), nopNotifier{}, opt)
+	firstHub := rec1.state.hub.Load()
+	stop1 := rec1.StartNotifier(context.Background(), nopNotifier{}, opt)
+	secondHub := rec1.state.hub.Load()
+	for i, b := range firstHub.keys[0] {
+		if b != 0 {
+			t.Fatalf("first hub key byte %d = %d, want 0", i, b)
+		}
+	}
+	if string(secondHub.keys[0]) != origKey {
+		t.Fatalf("second hub key after restart = %q, want %q", secondHub.keys[0], origKey)
+	}
+
+	// Case 2: two recorders share the same option; stopping one leaves the
+	// other's key intact.
+	rec2 := New(Options{Next: slog.DiscardHandler})
+	stop2 := rec2.StartNotifier(context.Background(), nopNotifier{}, opt)
+	defer stop2()
+	otherHub := rec2.state.hub.Load()
+
+	stop1()
+	if string(otherHub.keys[0]) != origKey {
+		t.Fatalf("other recorder hub key after stop1 = %q, want %q", otherHub.keys[0], origKey)
+	}
+}

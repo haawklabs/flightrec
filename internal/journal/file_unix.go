@@ -87,7 +87,7 @@ func (j *File) Close(zero bool) error {
 }
 
 // ErrNotPrivate means a journal file is not a regular file owned by the
-// current user, or has more than one link.
+// current user with a single link and no other-user permission bits set.
 var ErrNotPrivate = errors.New("journal: not a regular file owned by the current user")
 
 // ReadFile reads a journal file without mapping it, after checking that it
@@ -102,8 +102,7 @@ func ReadFile(path string, maxSize int64) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	st, ok := fi.Sys().(*syscall.Stat_t)
-	if !fi.Mode().IsRegular() || !ok || int(st.Uid) != os.Getuid() {
+	if !private(fi) {
 		return nil, ErrNotPrivate
 	}
 	if fi.Size() > maxSize {
@@ -163,8 +162,7 @@ func openPrivate(path string, flag int) (*os.File, int64, error) {
 		_ = f.Close()
 		return nil, 0, err
 	}
-	st, ok := fi.Sys().(*syscall.Stat_t)
-	if !fi.Mode().IsRegular() || !ok || int(st.Uid) != os.Getuid() || st.Nlink != 1 {
+	if !private(fi) {
 		_ = f.Close()
 		return nil, 0, ErrNotPrivate
 	}
@@ -273,10 +271,11 @@ func Discard(path string) error {
 }
 
 // private reports whether fi is a regular file owned by the current user with
-// a single link.
+// a single link and no other-user permission bits set (group bits are
+// allowed so Kubernetes fsGroup volumes keep working).
 func private(fi os.FileInfo) bool {
 	st, ok := fi.Sys().(*syscall.Stat_t)
-	return ok && fi.Mode().IsRegular() && int(st.Uid) == os.Getuid() && st.Nlink == 1
+	return ok && fi.Mode().IsRegular() && fi.Mode().Perm()&0o007 == 0 && int(st.Uid) == os.Getuid() && st.Nlink == 1
 }
 
 // AcquireLock creates the lock file at path if needed (mode 0600, never
