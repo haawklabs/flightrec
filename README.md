@@ -124,6 +124,14 @@ func processJob(ctx context.Context, rec *flightrec.Recorder, jobID string) (err
 }
 ```
 
+Run the [standalone worker example](examples/worker) from the repository root:
+
+```bash
+go run ./examples/worker
+```
+
+Each healthy job prints one JSON summary. The failed job prints its error first, then its buffered debug lines with `flightrec.flush_reason` set to `error_log`. The example ends each scope with status `0` because there is no HTTP response.
+
 ### gRPC and OpenTelemetry
 
 [`grpcflightrec`](grpcflightrec) provides server and client interceptors. [`otelflightrec`](otelflightrec) exports a healthy trace's root span only and a failed trace in full, sharing triggers with the logs; against a real OTLP exporter, a healthy trace uses 56% less CPU than exporting every span.
