@@ -36,6 +36,24 @@ jobs:
       - name: Scan fetched history
         run: gitleaks git --redact=100 --no-banner --log-opts=--all
 
+  workflow-lint:
+    name: Workflow lint
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: 1.27.x
+          cache: false
+      - name: Install actionlint
+        run: go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+      - name: Lint workflows
+        run: actionlint
+
   vulnerabilities:
     # CI already checks code changes. Scheduled runs catch advisories
     # published while the repository is otherwise idle.
