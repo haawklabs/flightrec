@@ -12,6 +12,7 @@ All notable changes to `flightrec` are documented in this file. This project adh
 - Raise `golang.org/x/net` to v0.64.0 in `grpcflightrec` and the OTLP benchmark module to include fixes for GO-2026-7051 and GO-2026-7052. The update also raises its required `x/sys` and `x/text` dependencies.
 
 ### Documentation
+- Show how to wrap chi and Echo routers with HTTP middleware.
 - Show how to keep buffered logs when an HTTP 200 response hides an application-level mismatch.
 
 ## [v0.9.1, grpcflightrec/v0.5.0, otelflightrec/v0.4.0, notifier/redisnotifier/v0.5.0, notifier/natsnotifier/v0.5.0] - 2026-11-20
