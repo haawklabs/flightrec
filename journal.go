@@ -177,11 +177,20 @@ func (st *recorderState) journalStart(sc *Scope) {
 	if js == nil {
 		return
 	}
-	sc.jid = st.journalIDs.Add(1)
+	jid := st.journalIDs.Add(1)
+	sc.jid.Store(jid)
 	sc.journal = js
+	st.journalAppendStart(js, sc, jid, sc.meta.TraceID, "")
+}
+
+func (st *recorderState) journalAppendStart(js *journalState, sc *Scope, jid uint64, traceID, alias string) {
 	bp := journalScratch.Get().(*[]byte)
-	b := appendScopeStart((*bp)[:0], scopeStart{start: sc.startTime, traceID: sc.meta.TraceID, method: sc.meta.Method, path: sc.meta.Path})
-	js.file.Append(sc.jid, journal.KindStart, sc.jid, b)
+	b := appendScopeStart((*bp)[:0], scopeStart{start: sc.startTime, traceID: traceID, method: sc.meta.Method, path: sc.meta.Path})
+	js.file.Append(jid, journal.KindStart, jid, b)
+	if alias != "" {
+		b = appendScopeRekey(b[:0], traceID, alias)
+		js.file.Append(jid, journal.KindRekey, jid, b)
+	}
 	putScratch(bp, b)
 }
 
@@ -191,14 +200,15 @@ func (st *recorderState) journalRecord(sc *Scope, r *Recorder, rec slog.Record, 
 	if js == nil || st.journal.Load() != js {
 		return
 	}
+	jid := sc.jid.Load()
 	bp := journalScratch.Get().(*[]byte)
 	b := appendJournalRecord((*bp)[:0], r, rec, tc)
 	if len(b) > journal.MaxPayload {
 		// Too large for an entry: leave a marker, so recovery can say the
 		// scope lost a record, and count the record as dropped.
 		js.oversized.Add(1)
-		js.file.Append(sc.jid, journal.KindDropped, sc.jid, nil)
-	} else if js.file.Append(sc.jid, journal.KindRecord, sc.jid, b) {
+		js.file.Append(jid, journal.KindDropped, jid, nil)
+	} else if js.file.Append(jid, journal.KindRecord, jid, b) {
 		js.records.Add(1)
 	}
 	putScratch(bp, b)
@@ -216,11 +226,32 @@ func putScratch(bp *[]byte, b []byte) {
 
 // journalEnd writes the end entry of sc: nothing of it needs recovering.
 func (st *recorderState) journalEnd(sc *Scope) {
+	st.journalEndID(sc, sc.jid.Load())
+}
+
+func (st *recorderState) journalEndID(sc *Scope, jid uint64) {
 	js := sc.journal
 	if js == nil || st.journal.Load() != js {
 		return
 	}
-	js.file.Append(sc.jid, journal.KindEnd, sc.jid, nil)
+	js.file.Append(jid, journal.KindEnd, jid, nil)
+}
+
+// journalRotate moves sc to a new journal ID after its records were written
+// while it runs, and returns the old ID for journalEndID once the write is
+// done. Recovery then skips the written records but still reports the
+// request if the process is killed. Callers hold sc.mu, so a record buffered
+// after the drain is journaled under the new ID.
+func (st *recorderState) journalRotate(sc *Scope) (uint64, bool) {
+	js := sc.journal
+	if js == nil || st.journal.Load() != js {
+		return 0, false
+	}
+	old := sc.jid.Load()
+	jid := st.journalIDs.Add(1)
+	sc.jid.Store(jid)
+	st.journalAppendStart(js, sc, jid, sc.meta.TraceID, sc.aliasTraceID)
+	return old, true
 }
 
 // journalRekey records that sc adopted a span's trace ID, so recovery labels
@@ -230,9 +261,10 @@ func (st *recorderState) journalRekey(sc *Scope, traceID, alias string) {
 	if js == nil || st.journal.Load() != js {
 		return
 	}
+	jid := sc.jid.Load()
 	bp := journalScratch.Get().(*[]byte)
 	b := appendScopeRekey((*bp)[:0], traceID, alias)
-	js.file.Append(sc.jid, journal.KindRekey, sc.jid, b)
+	js.file.Append(jid, journal.KindRekey, jid, b)
 	putScratch(bp, b)
 }
 

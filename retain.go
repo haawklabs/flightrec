@@ -232,7 +232,7 @@ func (st *recorderState) flushRetained(ctx context.Context, traceID, reason stri
 	for _, rs := range scopes {
 		st.scopesFlushed.Add(1)
 		st.retainedFlushed.Add(1)
-		st.writeFlushed(ctx, rs.entries, rs.traceID, rs.alias, reason, rs.truncated, rs.dropped)
+		st.writeFlushed(ctx, rs.entries, rs.traceID, rs.alias, reason, rs.truncated, rs.dropped, false)
 	}
 	return len(scopes)
 }
@@ -243,7 +243,7 @@ func (st *recorderState) flushRetained(ctx context.Context, traceID, reason stri
 // alias, when set, is the request header ID the scope was known by before it
 // adopted a span's trace; it is written as flightrec.request_id so the logs
 // can still be found by it.
-func (st *recorderState) writeFlushed(ctx context.Context, entries []bufferedEntry, traceID, alias, reason string, truncated bool, dropped uint64) {
+func (st *recorderState) writeFlushed(ctx context.Context, entries []bufferedEntry, traceID, alias, reason string, truncated bool, dropped uint64, inFlight bool) {
 	scopeTraceBytes, hasScopeTraceBytes := ParseTraceIDHex(traceID)
 	if len(entries) == 0 && truncated {
 		// Every buffered record was dropped (memory limits, or one record
@@ -256,6 +256,9 @@ func (st *recorderState) writeFlushed(ctx context.Context, entries []bufferedEnt
 			slog.Bool("flightrec.truncated", true),
 			slog.Uint64("flightrec.dropped_records", dropped),
 		)
+		if inFlight {
+			rec.AddAttrs(slog.Bool("flightrec.in_flight", true))
+		}
 		if alias != "" {
 			rec.AddAttrs(slog.String("flightrec.request_id", alias))
 		}
@@ -274,6 +277,9 @@ func (st *recorderState) writeFlushed(ctx context.Context, entries []bufferedEnt
 		outRec := e.recorder.buildOutputRecord(e.rec, traceID, tc.SpanIDHex(), reason, truncated && i == 0, dropped)
 		if alias != "" {
 			outRec.AddAttrs(slog.String("flightrec.request_id", alias))
+		}
+		if inFlight {
+			outRec.AddAttrs(slog.Bool("flightrec.in_flight", true))
 		}
 		_ = st.baseNext.Handle(st.injectTraceContext(ctx, tc), outRec)
 	}

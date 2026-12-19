@@ -48,6 +48,17 @@ type Options struct {
 	// meets or exceeds this threshold. Zero disables slow-request triggering.
 	SlowAfter time.Duration
 
+	// InFlightAfter writes the buffered records of a request that is still
+	// running after this long, instead of holding them until it ends, so a
+	// request that hangs is visible. The first write adds a Warn record,
+	// "request still running"; records logged later are written every
+	// InFlightAfter/4 until the request ends. These records carry
+	// flightrec.in_flight. A request not already triggered is triggered with
+	// reason slow_request. gRPC streams, hijacked HTTP connections and scopes
+	// marked with LongRunning are exempt. A value below SlowAfter is raised
+	// to SlowAfter. Zero disables it.
+	InFlightAfter time.Duration
+
 	// MaxPerScope caps buffered bytes (including ring-buffer slot capacity)
 	// for a single request scope. Defaults to DefaultMaxPerScope (256 KB)
 	// when <= 0.

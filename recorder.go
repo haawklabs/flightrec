@@ -59,6 +59,7 @@ type recorderState struct {
 	retainedExpired           atomic.Uint64
 	retainedEvicted           atomic.Uint64
 	remoteFlushes             atomic.Uint64
+	scopesWrittenInFlight     atomic.Uint64
 	notifierPublished         atomic.Uint64
 	notifierPublishDropped    atomic.Uint64
 	notifierPublishErrors     atomic.Uint64
@@ -82,9 +83,10 @@ type recorderState struct {
 
 	retained retainedSet
 
-	listMu sync.Mutex
-	oldest *Scope
-	newest *Scope
+	listMu        sync.Mutex
+	oldest        *Scope
+	newest        *Scope
+	inFlightTimer *time.Timer // guarded by listMu
 
 	obsMu       sync.Mutex
 	observers   []ScopeObserver
@@ -137,6 +139,9 @@ func New(opts Options) *Recorder {
 	}
 	if opts.MaxPerScope > opts.MaxTotal {
 		opts.MaxPerScope = opts.MaxTotal
+	}
+	if opts.InFlightAfter > 0 && opts.InFlightAfter < opts.SlowAfter {
+		opts.InFlightAfter = opts.SlowAfter
 	}
 	if opts.Retain > 0 && opts.MaxRetained <= 0 {
 		opts.MaxRetained = DefaultMaxRetained
@@ -282,6 +287,10 @@ type Stats struct {
 	RecordsDroppedPerScopeCap uint64
 	RecordsDroppedTotalCap    uint64
 
+	// ScopesWrittenInFlight counts scopes whose records were written while
+	// they were still running, after Options.InFlightAfter.
+	ScopesWrittenInFlight uint64
+
 	// FlushMarkersSent counts responses that carried the Flightrec-Flush
 	// header because their scope was triggered before headers were written.
 	FlushMarkersSent uint64
@@ -394,6 +403,7 @@ func (r *Recorder) Stats() Stats {
 		RecordsHealthyDropped:     st.recordsHealthyDropped.Load(),
 		RecordsDroppedPerScopeCap: st.recordsDroppedPerScopeCap.Load(),
 		RecordsDroppedTotalCap:    st.recordsDroppedTotalCap.Load(),
+		ScopesWrittenInFlight:     st.scopesWrittenInFlight.Load(),
 		FlushMarkersSent:          st.flushMarkersSent.Load(),
 		FlushMarkersMissed:        st.flushMarkersMissed.Load(),
 		DownstreamTriggers:        st.downstreamTriggers.Load(),

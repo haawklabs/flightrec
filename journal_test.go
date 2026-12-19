@@ -22,6 +22,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -68,7 +69,7 @@ func TestStartJournalWritesScopeEntries(t *testing.T) {
 	var openStart scopeStart
 	for _, e := range readJournal(t, path) {
 		kinds[e.Scope] = append(kinds[e.Scope], e.Kind)
-		if e.Scope != open.jid {
+		if e.Scope != open.jid.Load() {
 			continue
 		}
 		switch e.Kind {
@@ -85,9 +86,9 @@ func TestStartJournalWritesScopeEntries(t *testing.T) {
 		}
 	}
 	want := map[uint64][]journal.Kind{
-		healthy.jid: {journal.KindStart, journal.KindRecord, journal.KindEnd},
-		failed.jid:  {journal.KindStart, journal.KindRecord, journal.KindEnd},
-		open.jid:    {journal.KindStart, journal.KindRecord, journal.KindRecord},
+		healthy.jid.Load(): {journal.KindStart, journal.KindRecord, journal.KindEnd},
+		failed.jid.Load():  {journal.KindStart, journal.KindRecord, journal.KindEnd},
+		open.jid.Load():    {journal.KindStart, journal.KindRecord, journal.KindRecord},
 	}
 	for id, w := range want {
 		if len(kinds[id]) != len(w) {
@@ -1091,4 +1092,237 @@ func TestGoldenRecovery(t *testing.T) {
 		}
 		checkGolden(t, "recovery_v0.5.0", out.Bytes())
 	})
+}
+
+// stepClock returns a clock that moves forward an hour on every call, so
+// every open scope is past InFlightAfter at the next sweep.
+func stepClock() func() time.Time {
+	var n atomic.Int64
+	return func() time.Time { return time.Unix(0, 0).Add(time.Duration(n.Add(1)) * time.Hour) }
+}
+
+func inFlightRecorder(out io.Writer, opts Options) *Recorder {
+	opts.Next = slog.NewJSONHandler(out, &slog.HandlerOptions{Level: slog.LevelDebug})
+	opts.BufferLeveler = slog.LevelDebug
+	opts.InFlightAfter = time.Hour
+	opts.Now = stepClock()
+	return New(opts)
+}
+
+func TestInFlightWritesHungRequest(t *testing.T) {
+	var out lineBuffer
+	rec := inFlightRecorder(&out, Options{MaxPerScope: 1 << 10})
+	log := slog.New(rec)
+	ctx, sc := StartScope(context.Background(), rec, ScopeMeta{TraceID: "t-hung", Method: "GET", Path: "/slow"})
+	log.DebugContext(ctx, "big", "pad", strings.Repeat("x", 2000))
+	log.DebugContext(ctx, "one")
+	log.DebugContext(ctx, "two")
+	rec.state.sweepInFlight()
+
+	lines := out.lines(t)
+	if len(lines) != 3 {
+		t.Fatalf("got %d lines after first sweep, want 3: %v", len(lines), lines)
+	}
+	head := lines[0]
+	if head["msg"] != "request still running" || head["level"] != "WARN" || head["flightrec.in_flight"] != true ||
+		head["flightrec.flush_reason"] != "slow_request" || head["path"] != "/slow" || head["duration"] == nil {
+		t.Errorf("first line %v", head)
+	}
+	if lines[1]["msg"] != "one" || lines[1]["flightrec.truncated"] != true || lines[2]["msg"] != "two" {
+		t.Errorf("records %v", lines[1:])
+	}
+	for _, l := range lines[1:] {
+		if l["flightrec.in_flight"] != true || l["flightrec.flush_reason"] != "slow_request" {
+			t.Errorf("record not tagged: %v", l)
+		}
+	}
+
+	log.DebugContext(ctx, "three")
+	rec.state.sweepInFlight()
+	log.DebugContext(ctx, "four")
+	sc.End(ctx, 200)
+
+	lines = out.lines(t)[3:]
+	if len(lines) != 2 || lines[0]["msg"] != "three" || lines[0]["flightrec.in_flight"] != true ||
+		lines[1]["msg"] != "four" || lines[1]["flightrec.in_flight"] != nil || lines[1]["flightrec.truncated"] != nil {
+		t.Errorf("later lines %v", lines)
+	}
+	st := rec.Stats()
+	if st.ScopesWrittenInFlight != 1 || st.ScopesFlushed != 1 || st.RecordsFlushed != 4 || st.BufferedBytes != 0 {
+		t.Errorf("stats %+v", st)
+	}
+}
+
+func TestInFlightKeepsTriggerReason(t *testing.T) {
+	var out lineBuffer
+	rec := inFlightRecorder(&out, Options{})
+	log := slog.New(rec)
+	ctx, sc := StartScope(context.Background(), rec, ScopeMeta{TraceID: "t-err"})
+	log.DebugContext(ctx, "before")
+	log.ErrorContext(ctx, "failed")
+	rec.state.sweepInFlight()
+	sc.End(ctx, 200)
+	lines := out.lines(t)
+	if len(lines) != 3 || lines[1]["msg"] != "request still running" || lines[1]["flightrec.flush_reason"] != "error_log" ||
+		lines[2]["msg"] != "before" || lines[2]["flightrec.flush_reason"] != "error_log" {
+		t.Errorf("lines %v", lines)
+	}
+}
+
+func TestInFlightExemptions(t *testing.T) {
+	var out lineBuffer
+	rec := inFlightRecorder(&out, Options{SlowAfter: time.Minute})
+	log := slog.New(rec)
+
+	ctx1, long := StartScope(context.Background(), rec, ScopeMeta{TraceID: "t-long"})
+	LongRunning(ctx1)
+	log.DebugContext(ctx1, "sse event")
+	err := InvokeGRPCStream(context.Background(), rec, "/svc/Watch", nil, func(ctx context.Context) error {
+		log.DebugContext(ctx, "stream message")
+		rec.state.sweepInFlight()
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.state.sweepInFlight()
+	long.End(ctx1, 200)
+
+	for _, l := range out.lines(t) {
+		if l["flightrec.in_flight"] != nil || l["msg"] == "sse event" {
+			t.Errorf("exempt scope wrote %v", l)
+		}
+	}
+	if st := rec.Stats(); st.ScopesWrittenInFlight != 0 || st.ScopesFlushed != 1 {
+		// The gRPC stream still flushes at its end for SlowAfter; LongRunning does not.
+		t.Errorf("stats %+v", st)
+	}
+}
+
+func TestInFlightAfterRaisedToSlowAfter(t *testing.T) {
+	rec := New(Options{SlowAfter: time.Minute, InFlightAfter: time.Second})
+	if got := rec.state.opts.InFlightAfter; got != time.Minute {
+		t.Errorf("InFlightAfter = %v, want 1m", got)
+	}
+}
+
+func TestInFlightTimerStops(t *testing.T) {
+	rec := New(Options{Next: slog.DiscardHandler, BufferLeveler: slog.LevelDebug, InFlightAfter: 20 * time.Millisecond})
+	log := slog.New(rec)
+	ctx, sc := StartScope(context.Background(), rec, ScopeMeta{})
+	log.DebugContext(ctx, "x")
+	time.Sleep(60 * time.Millisecond)
+	if st := rec.Stats(); st.ScopesWrittenInFlight != 1 {
+		t.Fatalf("timer did not write the scope: %+v", st)
+	}
+	sc.End(ctx, 200)
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		rec.state.listMu.Lock()
+		stopped := rec.state.inFlightTimer == nil
+		rec.state.listMu.Unlock()
+		if stopped {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("sweep timer still armed with no scopes")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	ctx, sc = StartScope(context.Background(), rec, ScopeMeta{})
+	log.DebugContext(ctx, "y")
+	rec.state.listMu.Lock()
+	armed := rec.state.inFlightTimer != nil
+	rec.state.listMu.Unlock()
+	sc.End(ctx, 200)
+	if !armed {
+		t.Error("sweep timer not rearmed by a new scope")
+	}
+}
+
+func TestInFlightRecoveryAfterKill(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "j")
+	var first lineBuffer
+	old := inFlightRecorder(&first, Options{})
+	if _, err := old.StartJournal(path, WithJournalSize(2<<20)); err != nil {
+		t.Fatal(err)
+	}
+	log := slog.New(old)
+	ctx, _ := StartScope(context.Background(), old, ScopeMeta{TraceID: "4bf92f3577b34da6a3ce929d0e0e4736", Path: "/hang"})
+	log.DebugContext(ctx, "written early")
+	old.state.sweepInFlight()
+	log.DebugContext(ctx, "after the write")
+	crash(t, old)
+
+	var out lineBuffer
+	rec := New(Options{Next: slog.NewJSONHandler(&out, &slog.HandlerOptions{Level: slog.LevelDebug})})
+	stop, err := rec.StartJournal(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = stop() }()
+	lines := out.lines(t)
+	if len(lines) != 2 || lines[0]["msg"] != "after the write" || lines[1]["msg"] != "request interrupted by crash" ||
+		lines[1]["path"] != "/hang" || lines[1]["flightrec.recovered_records"] != float64(1) {
+		t.Errorf("recovered %v", lines)
+	}
+}
+
+func TestInFlightConcurrentWritesInOrder(t *testing.T) {
+	var out lineBuffer
+	rec := inFlightRecorder(&out, Options{})
+	log := slog.New(rec)
+	const scopes, records = 50, 40
+	done := make(chan struct{})
+	var sweeps sync.WaitGroup
+	sweeps.Add(1)
+	go func() {
+		defer sweeps.Done()
+		for {
+			select {
+			case <-done:
+				return
+			default:
+				rec.state.sweepInFlight()
+			}
+		}
+	}()
+	var wg sync.WaitGroup
+	for i := range scopes {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			ctx, sc := StartScope(context.Background(), rec, ScopeMeta{TraceID: "t-" + strconv.Itoa(i)})
+			for j := range records {
+				log.DebugContext(ctx, "r", "seq", j)
+				if j == records/2 {
+					time.Sleep(time.Millisecond)
+				}
+			}
+			sc.End(ctx, 200)
+		}()
+	}
+	wg.Wait()
+	close(done)
+	sweeps.Wait()
+	if st := rec.Stats(); st.ScopesWrittenInFlight == 0 {
+		t.Fatal("no scope was written in flight")
+	}
+
+	next := map[string]int{}
+	for _, l := range out.lines(t) {
+		if l["msg"] != "r" {
+			continue
+		}
+		tid := l["flightrec.trace_id"].(string)
+		if seq := int(l["seq"].(float64)); seq != next[tid] {
+			t.Fatalf("trace %s: record %d written after %d", tid, seq, next[tid]-1)
+		}
+		next[tid]++
+	}
+	for tid, n := range next {
+		if n != records {
+			t.Errorf("trace %s: %d of %d records written", tid, n, records)
+		}
+	}
 }

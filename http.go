@@ -256,6 +256,9 @@ func (w *statusResponseWriter) hijack() (net.Conn, *bufio.ReadWriter, error) {
 		conn, rw, err := hj.Hijack()
 		if err == nil {
 			w.hijacked = true
+			if w.scope != nil {
+				w.scope.inFlightExempt.Store(true)
+			}
 		}
 		return conn, rw, err
 	}
