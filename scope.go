@@ -747,6 +747,14 @@ func (st *recorderState) sweepInFlight() {
 // adds a "request still running" record.
 func (s *Scope) writeInFlight(now time.Time) {
 	st := s.state
+	// This runs on a timer goroutine, where a panic in an observer or the
+	// hub would end the process; on the request path the server recovers it.
+	// Panics from Next are handled per record by writeInFlightRecord.
+	defer func() {
+		if recover() != nil {
+			st.inFlightWriteErrors.Add(1)
+		}
+	}()
 	s.mu.Lock()
 	if s.closed || s.count == 0 {
 		s.mu.Unlock()
@@ -762,9 +770,6 @@ func (s *Scope) writeInFlight(now time.Time) {
 	// While writeMu is held End cannot run, so the scope stays open.
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	// This runs on a timer goroutine, where a panic in Next would end the
-	// process; on the request path the server recovers it.
-	defer func() { _ = recover() }()
 
 	s.mu.Lock()
 	if s.closed || s.count == 0 {
@@ -808,11 +813,25 @@ func (s *Scope) writeInFlight(now time.Time) {
 		if alias != "" {
 			rec.AddAttrs(slog.String("flightrec.request_id", alias))
 		}
-		_ = st.baseNext.Handle(ctx, rec)
+		st.writeInFlightRecord(ctx, rec)
 	}
 	st.writeFlushed(context.Background(), entries, traceID, alias, reason, truncated, dropped, true)
 	if rotated {
 		st.journalEndID(s, oldJID)
+	}
+}
+
+// writeInFlightRecord writes a record from the in-flight sweep. A failing or
+// panicking Next loses only that record, counted in
+// Stats.InFlightWriteErrors, so the batch and the journal stay consistent.
+func (st *recorderState) writeInFlightRecord(ctx context.Context, rec slog.Record) {
+	defer func() {
+		if recover() != nil {
+			st.inFlightWriteErrors.Add(1)
+		}
+	}()
+	if err := st.baseNext.Handle(ctx, rec); err != nil {
+		st.inFlightWriteErrors.Add(1)
 	}
 }
 

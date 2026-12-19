@@ -1394,8 +1394,32 @@ func TestInFlightSurvivesPanickingNext(t *testing.T) {
 	log := slog.New(rec)
 	ctx, sc := StartScope(context.Background(), rec, ScopeMeta{})
 	log.DebugContext(ctx, "x")
+	log.DebugContext(ctx, "y")
 	rec.state.sweepInFlight() // must not panic
+	if st := rec.Stats(); st.InFlightWriteErrors != 3 || st.BufferedBytes != 0 {
+		// The still-running line and both records, each counted.
+		t.Errorf("stats %+v", st)
+	}
 	rec.state.baseNext = slog.DiscardHandler
+	sc.End(ctx, 200)
+}
+
+type panicObserver struct{}
+
+func (panicObserver) OnScopeStart(context.Context, *Scope, string) {}
+func (panicObserver) OnScopeTrigger(*Scope, string, string)        { panic("observer failed") }
+func (panicObserver) OnScopeEnd(*Scope, string, bool, string)      {}
+
+func TestInFlightSurvivesPanickingObserver(t *testing.T) {
+	rec := inFlightRecorder(io.Discard, Options{})
+	rec.AttachObserver(panicObserver{})
+	log := slog.New(rec)
+	ctx, sc := StartScope(context.Background(), rec, ScopeMeta{})
+	log.DebugContext(ctx, "x")
+	rec.state.sweepInFlight() // must not panic
+	if st := rec.Stats(); st.InFlightWriteErrors != 1 {
+		t.Errorf("stats %+v", st)
+	}
 	sc.End(ctx, 200)
 }
 

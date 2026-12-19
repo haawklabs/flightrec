@@ -266,7 +266,7 @@ func (st *recorderState) writeFlushed(ctx context.Context, entries []bufferedEnt
 		if hasScopeTraceBytes {
 			tctx = st.injectTraceContext(ctx, TraceContext{TraceID: scopeTraceBytes})
 		}
-		_ = st.baseNext.Handle(tctx, rec)
+		st.handleFlushed(tctx, rec, inFlight)
 		return
 	}
 	for i, e := range entries {
@@ -281,9 +281,17 @@ func (st *recorderState) writeFlushed(ctx context.Context, entries []bufferedEnt
 		if inFlight {
 			outRec.AddAttrs(slog.Bool("flightrec.in_flight", true))
 		}
-		_ = st.baseNext.Handle(st.injectTraceContext(ctx, tc), outRec)
+		st.handleFlushed(st.injectTraceContext(ctx, tc), outRec, inFlight)
 	}
 	st.recordsFlushed.Add(uint64(len(entries)))
+}
+
+func (st *recorderState) handleFlushed(ctx context.Context, rec slog.Record, inFlight bool) {
+	if inFlight {
+		st.writeInFlightRecord(ctx, rec)
+		return
+	}
+	_ = st.baseNext.Handle(ctx, rec)
 }
 
 // snapshotAnyValues replaces slog.KindAny attribute values in entries, and in

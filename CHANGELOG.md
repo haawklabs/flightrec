@@ -7,7 +7,7 @@ All notable changes to `flightrec` are documented in this file. This project adh
 ### Added
 - Add a runnable `Recorder.Stats` example showing per-request cap drops separately from healthy-request drops.
 - Add a runnable background worker example that keeps debug logs only for the failed job.
-- Add `Options.InFlightAfter`, which writes the records of a request that is still running after that long, so a hang is visible before the request ends, and `flightrec.LongRunning(ctx)` to exempt streaming handlers. `Stats` gains `ScopesWrittenInFlight` (#166).
+- Add `Options.InFlightAfter`, which writes the records of a request that is still running after that long, so a hang is visible before the request ends, and `flightrec.LongRunning(ctx)` to exempt streaming handlers. `Stats` gains `ScopesWrittenInFlight` and `InFlightWriteErrors` (#166).
 
 ### Security
 - Reject world-accessible journal and lock files (any other-user permission bits set) and hard-linked files in `ReadFile`, and zero each notifier hub's copy of its signing keys when that notifier stops.

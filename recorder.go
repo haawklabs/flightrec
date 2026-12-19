@@ -60,6 +60,7 @@ type recorderState struct {
 	retainedEvicted           atomic.Uint64
 	remoteFlushes             atomic.Uint64
 	scopesWrittenInFlight     atomic.Uint64
+	inFlightWriteErrors       atomic.Uint64
 	notifierPublished         atomic.Uint64
 	notifierPublishDropped    atomic.Uint64
 	notifierPublishErrors     atomic.Uint64
@@ -291,6 +292,10 @@ type Stats struct {
 	// ScopesWrittenInFlight counts scopes whose records were written while
 	// they were still running, after Options.InFlightAfter.
 	ScopesWrittenInFlight uint64
+	// InFlightWriteErrors counts records the in-flight sweep could not write
+	// because Next returned an error or panicked, and panics in observers
+	// called from the sweep.
+	InFlightWriteErrors uint64
 
 	// FlushMarkersSent counts responses that carried the Flightrec-Flush
 	// header because their scope was triggered before headers were written.
@@ -405,6 +410,7 @@ func (r *Recorder) Stats() Stats {
 		RecordsDroppedPerScopeCap: st.recordsDroppedPerScopeCap.Load(),
 		RecordsDroppedTotalCap:    st.recordsDroppedTotalCap.Load(),
 		ScopesWrittenInFlight:     st.scopesWrittenInFlight.Load(),
+		InFlightWriteErrors:       st.inFlightWriteErrors.Load(),
 		FlushMarkersSent:          st.flushMarkersSent.Load(),
 		FlushMarkersMissed:        st.flushMarkersMissed.Load(),
 		DownstreamTriggers:        st.downstreamTriggers.Load(),
