@@ -719,7 +719,7 @@ func (st *recorderState) sweepInFlight() {
 	var due []*Scope
 	st.listMu.Lock()
 	for sc := st.oldest; sc != nil; sc = sc.next {
-		if !sc.startTime.After(cutoff) && !sc.longRunning.Load() && !sc.inFlightExempt.Load() {
+		if !sc.startTime.After(cutoff) && !sc.inFlightExemptNow() {
 			due = append(due, sc)
 		}
 	}
@@ -756,7 +756,7 @@ func (s *Scope) writeInFlight(now time.Time) {
 		}
 	}()
 	s.mu.Lock()
-	if s.closed || s.count == 0 {
+	if s.closed || s.count == 0 || s.inFlightExemptNow() {
 		s.mu.Unlock()
 		return
 	}
@@ -772,8 +772,8 @@ func (s *Scope) writeInFlight(now time.Time) {
 	defer s.writeMu.Unlock()
 
 	s.mu.Lock()
-	if s.closed || s.count == 0 {
-		// Ended, or enforceTotalCap dropped the records, in between.
+	if s.closed || s.count == 0 || s.inFlightExemptNow() {
+		// Ended, exempted, or enforceTotalCap dropped the records, in between.
 		s.mu.Unlock()
 		return
 	}
@@ -819,6 +819,13 @@ func (s *Scope) writeInFlight(now time.Time) {
 	if rotated {
 		st.journalEndID(s, oldJID)
 	}
+}
+
+// inFlightExemptNow reports whether the scope became exempt from
+// InFlightAfter after the sweep collected it: LongRunning, a gRPC stream or a
+// hijacked connection.
+func (s *Scope) inFlightExemptNow() bool {
+	return s.longRunning.Load() || s.inFlightExempt.Load()
 }
 
 // writeInFlightRecord writes a record from the in-flight sweep. A failing or
