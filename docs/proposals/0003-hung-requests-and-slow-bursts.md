@@ -3,7 +3,7 @@
 | | |
 | --- | --- |
 | Status | Accepted; `InFlightAfter` first, then the cap |
-| Issues | #139, and hung requests |
+| Issues | #166 (hung requests), #139 (slow bursts) |
 | Scope | core module only |
 
 ## Problem
