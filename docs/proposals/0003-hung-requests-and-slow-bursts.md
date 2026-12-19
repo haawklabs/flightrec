@@ -47,12 +47,12 @@ Named for what it does, not `HangAfter`: flightrec cannot tell a hang from a lon
 
 Zero (default) means no cap.
 
-- A token bucket on the recorder: rate N per second, burst N, behind a mutex. It is touched only when a scope is about to be triggered for slowness.
+- A token bucket on the recorder: rate N per second, burst N, behind a leaf mutex. It is touched only when a scope is about to be triggered for slowness. A clock that steps back restarts the refill from the new time instead of freezing the bucket.
 - **Gated sites:** the `WriteHeader` check, the check at End, and the in-flight sweep. An explicit `Flush(ctx, "slow_request")` is not gated: it is a decision, not a threshold.
-- **No token is charged for a scope with nothing buffered:** it would write nothing, and empty scopes would starve the ones with data.
-- **When no token is left** at `WriteHeader` or End, the scope is marked so later checks do not charge or count again, and it ends as healthy (dropped or retained as usual) with `flightrec.flush_skipped: "slow_request"` on its summary line. A sweep denial is retried on later sweeps, so a request still hung after the burst is written then; it is counted once.
-- A scope denied for slowness that later fails for another reason flushes as normal.
-- `Stats.SlowFlushesSkipped` counts denied scopes.
+- **One critical section:** the token is taken and `triggered` set under `s.mu`, so no token is spent on a scope that ends or fails meanwhile, and no scope takes two.
+- **Empty scopes:** with a cap, a scope with nothing buffered at `WriteHeader` is not triggered there (it could log after the headers and flush uncapped); End decides, when the records are known. At End, a scope with nothing buffered takes no token.
+- **Refusals:** a refusal at `WriteHeader` is not asked again at `WriteHeader` or End, so a request that finishes slowly during the burst stays skipped and its token count stays bounded. The sweep asks again on every sweep, whichever check refused: a request still running past `InFlightAfter` after the burst is the hang the option exists for, and the bucket still limits how many are written. A refusal by the sweep is also asked again at End.
+- **Counting:** a refused scope that ends untriggered gets `flightrec.flush_skipped: "slow_request"` on its summary line and is counted in `Stats.SlowFlushesSkipped` at End. A scope refused once but kept later (an error, a later sweep) is not counted. `LongRunning` scopes are never marked.
 - **Not gated:** `otelflightrec`'s `slow_trace` (a submodule, which would need a core API) and `downstream:`/`remote:` flushes, which come from other services' decisions. Documented.
 
 ## Hot-path cost

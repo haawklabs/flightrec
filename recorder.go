@@ -61,12 +61,19 @@ type recorderState struct {
 	remoteFlushes             atomic.Uint64
 	scopesWrittenInFlight     atomic.Uint64
 	inFlightWriteErrors       atomic.Uint64
-	notifierPublished         atomic.Uint64
-	notifierPublishDropped    atomic.Uint64
-	notifierPublishErrors     atomic.Uint64
-	notifierDeliveryDropped   atomic.Uint64
-	notifierRejected          atomic.Uint64
-	notifierSubscribeErrors   atomic.Uint64
+	slowFlushesSkipped        atomic.Uint64
+
+	slowMu     sync.Mutex // guards the MaxSlowFlushesPerSecond bucket; a leaf lock
+	slowTokens float64
+	slowLast   time.Time
+	slowInit   bool
+
+	notifierPublished       atomic.Uint64
+	notifierPublishDropped  atomic.Uint64
+	notifierPublishErrors   atomic.Uint64
+	notifierDeliveryDropped atomic.Uint64
+	notifierRejected        atomic.Uint64
+	notifierSubscribeErrors atomic.Uint64
 
 	journal    atomic.Pointer[journalState]
 	journalMu  sync.Mutex // serializes StartJournal and stop
@@ -115,6 +122,34 @@ func (st *recorderState) injectTraceContext(ctx context.Context, tc TraceContext
 		return bp.inject(ctx, tc)
 	}
 	return ctx
+}
+
+// allowSlowFlush takes a token from the MaxSlowFlushesPerSecond bucket. It
+// reads the clock under slowMu: callers' times can be stale (one sweep, or an
+// End that waited on writeMu), and an older time must not rewind the refill.
+func (st *recorderState) allowSlowFlush() bool {
+	limit := float64(st.opts.MaxSlowFlushesPerSecond)
+	if limit <= 0 {
+		return true
+	}
+	st.slowMu.Lock()
+	defer st.slowMu.Unlock()
+	now := st.now()
+	switch {
+	case !st.slowInit:
+		st.slowInit = true
+		st.slowTokens = limit
+	case now.After(st.slowLast):
+		st.slowTokens = min(limit, st.slowTokens+now.Sub(st.slowLast).Seconds()*limit)
+	}
+	// Only an injected Options.Now can step back here: the refill then
+	// restarts from the new time rather than freezing.
+	st.slowLast = now
+	if st.slowTokens < 1 {
+		return false
+	}
+	st.slowTokens--
+	return true
 }
 
 // New creates a new Recorder with the given Options.
@@ -296,6 +331,11 @@ type Stats struct {
 	// because Next returned an error or panicked, and panics in observers
 	// called from the sweep.
 	InFlightWriteErrors uint64
+	// SlowFlushesSkipped counts requests that ended without being kept
+	// because Options.MaxSlowFlushesPerSecond refused their slow flush. A
+	// request refused once but kept later, for an error or by a later
+	// in-flight sweep, is not counted.
+	SlowFlushesSkipped uint64
 
 	// FlushMarkersSent counts responses that carried the Flightrec-Flush
 	// header because their scope was triggered before headers were written.
@@ -411,6 +451,7 @@ func (r *Recorder) Stats() Stats {
 		RecordsDroppedTotalCap:    st.recordsDroppedTotalCap.Load(),
 		ScopesWrittenInFlight:     st.scopesWrittenInFlight.Load(),
 		InFlightWriteErrors:       st.inFlightWriteErrors.Load(),
+		SlowFlushesSkipped:        st.slowFlushesSkipped.Load(),
 		FlushMarkersSent:          st.flushMarkersSent.Load(),
 		FlushMarkersMissed:        st.flushMarkersMissed.Load(),
 		DownstreamTriggers:        st.downstreamTriggers.Load(),

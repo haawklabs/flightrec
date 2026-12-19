@@ -56,8 +56,14 @@ type Scope struct {
 	// used only with Options.InFlightAfter.
 	writeMu         sync.Mutex
 	writtenInFlight bool
-	longRunning     atomic.Bool // LongRunning: no SlowAfter, no InFlightAfter
-	inFlightExempt  atomic.Bool // gRPC stream or hijacked connection
+	// slowRefused: MaxSlowFlushesPerSecond refused a slow flush at the
+	// response or at End; those checks do not ask again. The in-flight sweep
+	// always asks again, so a request that keeps running after a refusal is
+	// written once the burst is over. slowWanted: any refusal.
+	slowRefused    bool
+	slowWanted     bool
+	longRunning    atomic.Bool // LongRunning: no SlowAfter, no InFlightAfter
+	inFlightExempt atomic.Bool // gRPC stream or hijacked connection
 
 	// Doubly-linked list pointers guarded by state.listMu.
 	prev   *Scope
@@ -188,8 +194,16 @@ func (s *Scope) trigger(reason string) bool {
 		notify = !s.closed
 	}
 	s.mu.Unlock()
+	if notify {
+		s.notifyTriggered(tid, alias, reason)
+	}
+	return notify
+}
 
-	if notify && s.state != nil {
+// notifyTriggered tells observers and the notifier hub that the scope was
+// triggered. Callers have set triggered under s.mu and released it.
+func (s *Scope) notifyTriggered(tid, alias, reason string) {
+	if s.state != nil {
 		s.state.notifyScopeTrigger(s, tid, reason)
 		if h := s.state.hub.Load(); h != nil {
 			h.localTrigger(tid, reason)
@@ -198,7 +212,6 @@ func (s *Scope) trigger(reason string) bool {
 			}
 		}
 	}
-	return notify
 }
 
 // triggerIfSlow triggers the scope with reason slow_request if it has run for
@@ -209,9 +222,50 @@ func (s *Scope) triggerIfSlow() {
 	if st == nil || st.opts.SlowAfter <= 0 || s.longRunning.Load() {
 		return
 	}
-	if st.now().Sub(s.startTime) >= st.opts.SlowAfter {
-		s.Trigger("slow_request")
+	if now := st.now(); now.Sub(s.startTime) >= st.opts.SlowAfter {
+		s.triggerSlow(false)
 	}
+}
+
+// triggerSlow triggers the scope with slow_request if
+// MaxSlowFlushesPerSecond allows it, and reports whether the scope is
+// triggered. The token is taken and the trigger set in one critical section,
+// so a token is never spent on a scope that ends or fails meanwhile. A refusal
+// at the response is not asked again at the response or at End; the
+// in-flight sweep (retry) asks again on every sweep, since a request still
+// running after the burst is the hang InFlightAfter exists to show. With a cap, a scope with nothing buffered yet is left for
+// End to decide, when its records are known.
+func (s *Scope) triggerSlow(retry bool) bool {
+	st := s.state
+	s.mu.Lock()
+	if s.triggered {
+		s.mu.Unlock()
+		return true
+	}
+	if s.closed || (s.slowRefused && !retry) {
+		s.mu.Unlock()
+		return false
+	}
+	capped := st.opts.MaxSlowFlushesPerSecond > 0
+	if capped && s.count == 0 {
+		s.mu.Unlock()
+		return false
+	}
+	// st.slowMu is a leaf lock, safe to take under s.mu.
+	if capped && !st.allowSlowFlush() {
+		s.slowWanted = true
+		if !retry {
+			s.slowRefused = true
+		}
+		s.mu.Unlock()
+		return false
+	}
+	s.triggered = true
+	s.triggerReason = "slow_request"
+	tid, alias := s.meta.TraceID, s.aliasTraceID
+	s.mu.Unlock()
+	s.notifyTriggered(tid, alias, "slow_request")
+	return true
 }
 
 // End finalizes the Scope. It evaluates HTTP status and slow-request thresholds,
@@ -243,8 +297,13 @@ func (s *Scope) endWithSummaryAttr(ctx context.Context, statusCode int, extraSum
 		s.triggerReason = httpStatusReason(statusCode)
 	}
 	if st.opts.SlowAfter > 0 && duration >= st.opts.SlowAfter && !s.triggered && !s.longRunning.Load() {
-		s.triggered = true
-		s.triggerReason = "slow_request"
+		// st.slowMu is a leaf lock, safe to take under s.mu.
+		if s.slowRefused || (s.count > 0 && !st.allowSlowFlush()) {
+			s.slowRefused, s.slowWanted = true, true
+		} else {
+			s.triggered = true
+			s.triggerReason = "slow_request"
+		}
 	}
 	if !s.triggered {
 		// A notice for this trace may have arrived from another process after
@@ -271,6 +330,10 @@ func (s *Scope) endWithSummaryAttr(ctx context.Context, statusCode int, extraSum
 	truncated := s.truncated
 	droppedInScope := s.droppedInScope
 	writtenInFlight := s.writtenInFlight
+	slowSkipped := s.slowWanted && !triggered && !s.longRunning.Load()
+	if slowSkipped {
+		st.slowFlushesSkipped.Add(1)
+	}
 
 	var entries []bufferedEntry
 	var freedBytes int64
@@ -351,6 +414,9 @@ func (s *Scope) endWithSummaryAttr(ctx context.Context, statusCode int, extraSum
 		}
 		if retain {
 			summary.AddAttrs(slog.Int("flightrec.retained_records", retainedCount))
+		}
+		if slowSkipped {
+			summary.AddAttrs(slog.String("flightrec.flush_skipped", "slow_request"))
 		}
 		if alias != "" {
 			summary.AddAttrs(slog.String("flightrec.request_id", alias))
@@ -760,11 +826,10 @@ func (s *Scope) writeInFlight(now time.Time) {
 		s.mu.Unlock()
 		return
 	}
-	triggered := s.triggered
 	s.mu.Unlock()
-	if !triggered {
-		// Before writeMu: an observer may end the scope from its callback.
-		s.trigger("slow_request")
+	// Before writeMu: an observer may end the scope from its callback.
+	if !s.triggerSlow(true) {
+		return
 	}
 
 	// While writeMu is held End cannot run, so the scope stays open.

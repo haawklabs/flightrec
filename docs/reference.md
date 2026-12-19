@@ -9,6 +9,7 @@ Options, trace ID rules, log attributes, flush reasons and limits. The API itsel
 | `PassLeveler` | `slog.LevelWarn` | Records at or above this level inside a scope are written immediately |
 | `BufferLeveler` | `slog.LevelDebug` | Records at or above this level, and below `PassLeveler`, are buffered |
 | `SlowAfter` | off | Requests that take this long or longer are kept |
+| `MaxSlowFlushesPerSecond` | no cap | At most this many requests per second are kept only for being slow (see below) |
 | `InFlightAfter` | off | Requests still running after this long have their records written without waiting for the end, so a hang is visible (see below) |
 | `DisableHealthySummary` | `false` | Turns off the summary line for healthy requests |
 
@@ -19,6 +20,12 @@ Set both levels explicitly, as in the quick start. Outside a scope, records are 
 Records are normally written when a request ends, so a request that hangs writes nothing. With `InFlightAfter`, a sweep every quarter of that time finds requests that have run that long and writes their buffered records, after one Warn line, `request still running`, with the duration, method and path. Records logged later are written by the next sweeps, and the rest when the request ends, followed by a `request completed` line with its status and duration, so the outcome is not lost. A sweep never overlaps another: if `Next` blocks, the next sweep waits. Records written this way carry `flightrec.in_flight`. A request that was not already kept is kept with reason `slow_request`, the same reason as at its end, so the flush marker and notifier work with older versions.
 
 gRPC streams and hijacked HTTP connections (websockets) are not swept, since staying open is their job. Call `flightrec.LongRunning(ctx)` in handlers for server-sent events or long polls: neither `InFlightAfter` nor `SlowAfter` then applies to the request. A value of `InFlightAfter` below `SlowAfter` is raised to `SlowAfter`. Only requests that buffered a record are found; a hang before the first debug record writes nothing until it ends. After a hard kill with `StartJournal` running, the next start recovers the records that were not yet written, plus the summary line.
+
+## Slow bursts
+
+When a dependency stalls, every request in flight turns slow at once, and each writes its whole buffer just as the service tries to recover. `MaxSlowFlushesPerSecond` caps how many requests per second are kept for `slow_request`, by `SlowAfter` or `InFlightAfter`. Requests over the cap are handled as healthy: their buffer is dropped (or retained, with `Retain`), their summary line carries `flightrec.flush_skipped: "slow_request"`, and `Stats.SlowFlushesSkipped` counts them when they end. A request refused when its response starts stays refused for that check and at its end. The in-flight sweep asks again on every sweep, whichever check refused the request, so a request still running past `InFlightAfter` after the burst is written then: a hang is what `InFlightAfter` is for. A request refused by the sweep is also asked again at its end. With the cap set, a request that has buffered nothing when its response starts is decided at its end, since it may log after the headers are sent; such a request sends no flush marker for slowness.
+
+The cap applies only to slowness. A request that logs an error, returns a 5xx or panics is kept as usual, even after its slow flush was refused, and so are `Flush(ctx, reason)` calls and flushes asked for by other services (`downstream:`, `remote:`). `otelflightrec`'s `slow_trace` is not capped.
 
 ## Limit memory
 
@@ -64,6 +71,7 @@ slog.Info("flightrec",
 | `flightrec.dropped_spans` | the exported root span of a healthy trace (`otelflightrec`, `HealthyExportRootOnly`) | Child spans dropped because the trace was healthy |
 | `flightrec.request_id` | records and the summary line of a request whose header ID was replaced by its OpenTelemetry span's trace | The request header ID the request arrived with |
 | `flightrec.retained_records` | the summary line, with `Retain` | Records kept for a later remote flush instead of being dropped |
+| `flightrec.flush_skipped` | the summary line, with `MaxSlowFlushesPerSecond` | The request was slow but not kept, because the cap was reached |
 | `flightrec.in_flight` | records written while the request was still running, and the `request still running` line (`InFlightAfter`) | The request had not ended when the record was written |
 
 | Trigger | `flightrec.flush_reason` |
