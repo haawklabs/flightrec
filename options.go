@@ -59,6 +59,14 @@ type Options struct {
 	// to SlowAfter. Zero disables it.
 	InFlightAfter time.Duration
 
+	// MaxSlowFlushesPerSecond caps how many requests per second are kept only
+	// for being slow (SlowAfter or InFlightAfter), so a stall that slows every
+	// request at once does not write every buffer at once. Requests over the
+	// cap are handled as healthy, with flightrec.flush_skipped on their summary
+	// line, and counted in Stats.SlowFlushesSkipped. Errors, 5xx, panics,
+	// Flush and remote flushes are never capped. Zero means no cap.
+	MaxSlowFlushesPerSecond int
+
 	// MaxPerScope caps buffered bytes (including ring-buffer slot capacity)
 	// for a single request scope. Defaults to DefaultMaxPerScope (256 KB)
 	// when <= 0.

@@ -894,3 +894,261 @@ func TestInFlightExemptAfterCollection(t *testing.T) {
 	}
 	sc.End(ctx, 200)
 }
+
+// manualClock is a clock that moves only when the test sets it.
+type manualClock struct{ ns atomic.Int64 }
+
+func (c *manualClock) now() time.Time         { return time.Unix(0, c.ns.Load()) }
+func (c *manualClock) add(d time.Duration)    { c.ns.Add(int64(d)) }
+func (c *manualClock) opts(o Options) Options { o.Now = c.now; return o }
+
+func TestSlowFlushCapInBurst(t *testing.T) {
+	var out lineBuffer
+	var clk manualClock
+	rec := New(clk.opts(Options{
+		Next:                    slog.NewJSONHandler(&out, &slog.HandlerOptions{Level: slog.LevelDebug}),
+		BufferLeveler:           slog.LevelDebug,
+		SlowAfter:               time.Second,
+		MaxSlowFlushesPerSecond: 5,
+	}))
+	log := slog.New(rec)
+	type open struct {
+		ctx context.Context
+		sc  *Scope
+	}
+	var slow, failed []open
+	for i := range 50 {
+		ctx, sc := StartScope(context.Background(), rec, ScopeMeta{TraceID: "slow-" + strconv.Itoa(i)})
+		log.DebugContext(ctx, "detail")
+		slow = append(slow, open{ctx, sc})
+	}
+	for i := range 10 {
+		ctx, sc := StartScope(context.Background(), rec, ScopeMeta{TraceID: "err-" + strconv.Itoa(i)})
+		log.DebugContext(ctx, "detail")
+		failed = append(failed, open{ctx, sc})
+	}
+	// An empty slow scope writes nothing and must not use a token.
+	emptyCtx, empty := StartScope(context.Background(), rec, ScopeMeta{TraceID: "empty"})
+	// A slow scope refused at the response that then fails is still kept.
+	lateCtx, late := StartScope(context.Background(), rec, ScopeMeta{TraceID: "late"})
+	log.DebugContext(lateCtx, "detail")
+
+	clk.add(2 * time.Second)
+	empty.End(emptyCtx, 200)
+	for _, o := range slow {
+		o.sc.End(o.ctx, 200)
+	}
+	late.triggerIfSlow()
+	log.ErrorContext(lateCtx, "then it failed")
+	late.End(lateCtx, 200)
+	for _, o := range failed {
+		o.sc.End(o.ctx, 503)
+	}
+
+	var flushed, skipped int
+	reasons := map[string]int{}
+	for _, l := range out.lines(t) {
+		if l["msg"] == "detail" {
+			reasons[l["flightrec.flush_reason"].(string)]++
+		}
+		if l["msg"] == "request completed" && l["flightrec.flush_skipped"] == "slow_request" {
+			skipped++
+		}
+	}
+	flushed = reasons["slow_request"]
+	if flushed != 5 || skipped != 45 || reasons["http_503"] != 10 || reasons["error_log"] != 1 {
+		t.Errorf("slow flushed %d, skipped %d, reasons %v", flushed, skipped, reasons)
+	}
+	if st := rec.Stats(); st.SlowFlushesSkipped != 45 || st.ScopesFlushed != 5+10+1+1 {
+		t.Errorf("stats %+v", st)
+	}
+
+	clk.add(time.Second)
+	ctx, sc := StartScope(context.Background(), rec, ScopeMeta{TraceID: "after"})
+	log.DebugContext(ctx, "detail")
+	Flush(ctx, "slow_request") // explicit: never capped
+	clk.add(2 * time.Second)
+	sc.End(ctx, 200)
+	if st := rec.Stats(); st.SlowFlushesSkipped != 45 {
+		t.Errorf("explicit flush counted as skipped: %+v", st)
+	}
+}
+
+func TestSlowFlushCapRetriesInFlight(t *testing.T) {
+	var out lineBuffer
+	var clk manualClock
+	rec := New(clk.opts(Options{
+		Next:                    slog.NewJSONHandler(&out, &slog.HandlerOptions{Level: slog.LevelDebug}),
+		BufferLeveler:           slog.LevelDebug,
+		InFlightAfter:           time.Minute,
+		MaxSlowFlushesPerSecond: 1,
+	}))
+	log := slog.New(rec)
+	ctxA, a := StartScope(context.Background(), rec, ScopeMeta{TraceID: "a"})
+	ctxB, b := StartScope(context.Background(), rec, ScopeMeta{TraceID: "b"})
+	log.DebugContext(ctxA, "a1")
+	log.DebugContext(ctxB, "b1")
+	clk.add(2 * time.Minute)
+	rec.state.sweepInFlight()
+	rec.state.sweepInFlight()
+	if st := rec.Stats(); st.ScopesWrittenInFlight != 1 {
+		t.Fatalf("after burst: %+v", st)
+	}
+	clk.add(time.Second)
+	rec.state.sweepInFlight()
+	if st := rec.Stats(); st.ScopesWrittenInFlight != 2 || st.SlowFlushesSkipped != 0 {
+		t.Errorf("hung request not written after the burst: %+v", st)
+	}
+	a.End(ctxA, 200)
+	b.End(ctxB, 200)
+	for _, l := range out.lines(t) {
+		if l["msg"] == "request completed" && l["flightrec.flush_reason"] == nil {
+			t.Errorf("written scope ended as healthy: %v", l)
+		}
+	}
+}
+
+func capRecorder(out io.Writer, clk *manualClock, o Options) *Recorder {
+	o.Next = slog.NewJSONHandler(out, &slog.HandlerOptions{Level: slog.LevelDebug})
+	o.BufferLeveler = slog.LevelDebug
+	o.MaxSlowFlushesPerSecond = 1
+	return New(clk.opts(o))
+}
+
+func TestSlowFlushCapEmptyAtResponse(t *testing.T) {
+	// A scope with nothing buffered when the response starts must not be
+	// triggered without a token and then flush what it logs afterwards.
+	var out lineBuffer
+	var clk manualClock
+	rec := capRecorder(&out, &clk, Options{SlowAfter: time.Second})
+	log := slog.New(rec)
+	type open struct {
+		ctx context.Context
+		sc  *Scope
+	}
+	var all []open
+	for i := range 20 {
+		ctx, sc := StartScope(context.Background(), rec, ScopeMeta{TraceID: "e-" + strconv.Itoa(i)})
+		all = append(all, open{ctx, sc})
+	}
+	clk.add(2 * time.Second)
+	for _, o := range all {
+		o.sc.triggerIfSlow()
+		log.DebugContext(o.ctx, "after headers")
+		o.sc.End(o.ctx, 200)
+	}
+	if st := rec.Stats(); st.ScopesFlushed != 1 || st.SlowFlushesSkipped != 19 {
+		t.Errorf("stats %+v", st)
+	}
+}
+
+func TestSlowFlushCapSweepRefusalNotFinal(t *testing.T) {
+	var out lineBuffer
+	var clk manualClock
+	rec := capRecorder(&out, &clk, Options{SlowAfter: time.Second, InFlightAfter: time.Second})
+	log := slog.New(rec)
+	ctxA, a := StartScope(context.Background(), rec, ScopeMeta{TraceID: "a"})
+	ctxB, b := StartScope(context.Background(), rec, ScopeMeta{TraceID: "b"})
+	log.DebugContext(ctxA, "a1")
+	log.DebugContext(ctxB, "b1")
+	clk.add(2 * time.Second)
+	rec.state.sweepInFlight() // one token: one scope written, the other refused
+	clk.add(10 * time.Second)
+	a.End(ctxA, 200)
+	b.End(ctxB, 200)
+	if st := rec.Stats(); st.ScopesFlushed != 2 || st.SlowFlushesSkipped != 0 {
+		t.Errorf("a sweep refusal stuck at End: %+v", st)
+	}
+}
+
+func TestSlowFlushCapClockStepsBack(t *testing.T) {
+	var clk manualClock
+	clk.add(time.Hour)
+	rec := capRecorder(io.Discard, &clk, Options{})
+	st := rec.state
+	if !st.allowSlowFlush() || st.allowSlowFlush() {
+		t.Fatal("bucket of 1 not enforced")
+	}
+	clk.add(-30 * time.Minute)
+	if st.allowSlowFlush() {
+		t.Fatal("a step back refilled the bucket")
+	}
+	clk.add(2 * time.Second)
+	if !st.allowSlowFlush() {
+		t.Error("bucket did not refill after the clock stepped back")
+	}
+}
+
+func TestSlowFlushCapStaleTimesDoNotRefill(t *testing.T) {
+	// Callers decide with times read earlier (one sweep, an End that waited);
+	// interleaving them must not credit the same interval twice.
+	var clk manualClock
+	clk.add(time.Hour)
+	rec := capRecorder(io.Discard, &clk, Options{SlowAfter: time.Second, InFlightAfter: time.Second})
+	rec.state.opts.MaxSlowFlushesPerSecond = 5
+	log := slog.New(rec)
+	type open struct {
+		ctx context.Context
+		sc  *Scope
+	}
+	var all []open
+	for i := range 100 {
+		ctx, sc := StartScope(context.Background(), rec, ScopeMeta{TraceID: "s-" + strconv.Itoa(i)})
+		log.DebugContext(ctx, "detail")
+		all = append(all, open{ctx, sc})
+	}
+	clk.add(2 * time.Second)
+	sweepNow := clk.now()
+	for i, o := range all {
+		if i%2 == 0 {
+			o.sc.writeInFlight(sweepNow)
+		} else {
+			clk.add(time.Millisecond)
+			o.sc.End(o.ctx, 200)
+		}
+	}
+	for i, o := range all {
+		if i%2 == 0 {
+			o.sc.End(o.ctx, 200)
+		}
+	}
+	// 5 in the bucket, plus at most about one more for the 50 ms that passed.
+	if st := rec.Stats(); st.ScopesFlushed > 6 {
+		t.Errorf("%d slow scopes kept with a cap of 5 per second: %+v", st.ScopesFlushed, st)
+	}
+}
+
+func TestSlowFlushCapHeaderRefusalThenHang(t *testing.T) {
+	// Refused when the response starts, then still running after the burst:
+	// the sweep writes it (once a token is free), End does not ask again.
+	var out lineBuffer
+	var clk manualClock
+	rec := capRecorder(&out, &clk, Options{SlowAfter: time.Second, InFlightAfter: time.Second})
+	log := slog.New(rec)
+	ctxA, a := StartScope(context.Background(), rec, ScopeMeta{TraceID: "a"})
+	ctxB, b := StartScope(context.Background(), rec, ScopeMeta{TraceID: "b"})
+	ctxC, c := StartScope(context.Background(), rec, ScopeMeta{TraceID: "c"})
+	log.DebugContext(ctxA, "a1")
+	log.DebugContext(ctxB, "b1")
+	log.DebugContext(ctxC, "c1")
+	clk.add(2 * time.Second)
+	a.triggerIfSlow() // takes the only token
+	b.triggerIfSlow() // refused
+	c.triggerIfSlow() // refused
+	rec.state.sweepInFlight()
+	if st := rec.Stats(); st.ScopesWrittenInFlight != 1 {
+		t.Fatalf("sweep wrote a refused scope during the burst: %+v", st)
+	}
+
+	clk.add(10 * time.Second)
+	c.End(ctxC, 200) // finished: End does not ask again
+	rec.state.sweepInFlight()
+	if st := rec.Stats(); st.ScopesWrittenInFlight != 2 || st.SlowFlushesSkipped != 1 {
+		t.Errorf("hung scope not written after the burst: %+v", st)
+	}
+	a.End(ctxA, 200)
+	b.End(ctxB, 200)
+	if st := rec.Stats(); st.ScopesFlushed != 2 || st.SlowFlushesSkipped != 1 {
+		t.Errorf("stats %+v", st)
+	}
+}
