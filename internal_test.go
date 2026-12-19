@@ -16,7 +16,11 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
+	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -491,4 +495,402 @@ func TestSharedSigningKeyOptionIsolatedAcrossNotifiers(t *testing.T) {
 	if string(otherHub.keys[0]) != origKey {
 		t.Fatalf("other recorder hub key after stop1 = %q, want %q", otherHub.keys[0], origKey)
 	}
+}
+
+// lineBuffer collects JSON log lines.
+type lineBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lineBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lineBuffer) lines(t *testing.T) []map[string]any {
+	t.Helper()
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	var out []map[string]any
+	for _, l := range strings.Split(strings.TrimSpace(b.buf.String()), "\n") {
+		if l == "" {
+			continue
+		}
+		m := map[string]any{}
+		if err := json.Unmarshal([]byte(l), &m); err != nil {
+			t.Fatalf("bad line %q: %v", l, err)
+		}
+		out = append(out, m)
+	}
+	return out
+}
+
+// stepClock returns a clock that moves forward an hour on every call, so
+// every open scope is past InFlightAfter at the next sweep.
+func stepClock() func() time.Time {
+	var n atomic.Int64
+	return func() time.Time { return time.Unix(0, 0).Add(time.Duration(n.Add(1)) * time.Hour) }
+}
+
+func inFlightRecorder(out io.Writer, opts Options) *Recorder {
+	opts.Next = slog.NewJSONHandler(out, &slog.HandlerOptions{Level: slog.LevelDebug})
+	opts.BufferLeveler = slog.LevelDebug
+	opts.InFlightAfter = time.Hour
+	opts.Now = stepClock()
+	return New(opts)
+}
+
+func TestInFlightWritesHungRequest(t *testing.T) {
+	var out lineBuffer
+	rec := inFlightRecorder(&out, Options{MaxPerScope: 1 << 10})
+	log := slog.New(rec)
+	ctx, sc := StartScope(context.Background(), rec, ScopeMeta{TraceID: "t-hung", Method: "GET", Path: "/slow"})
+	log.DebugContext(ctx, "big", "pad", strings.Repeat("x", 2000))
+	log.DebugContext(ctx, "one")
+	log.DebugContext(ctx, "two")
+	rec.state.sweepInFlight()
+
+	lines := out.lines(t)
+	if len(lines) != 3 {
+		t.Fatalf("got %d lines after first sweep, want 3: %v", len(lines), lines)
+	}
+	head := lines[0]
+	if head["msg"] != "request still running" || head["level"] != "WARN" || head["flightrec.in_flight"] != true ||
+		head["flightrec.flush_reason"] != "slow_request" || head["path"] != "/slow" || head["duration"] == nil {
+		t.Errorf("first line %v", head)
+	}
+	if lines[1]["msg"] != "one" || lines[1]["flightrec.truncated"] != true || lines[2]["msg"] != "two" {
+		t.Errorf("records %v", lines[1:])
+	}
+	for _, l := range lines[1:] {
+		if l["flightrec.in_flight"] != true || l["flightrec.flush_reason"] != "slow_request" {
+			t.Errorf("record not tagged: %v", l)
+		}
+	}
+
+	log.DebugContext(ctx, "three")
+	rec.state.sweepInFlight()
+	log.DebugContext(ctx, "four")
+	sc.End(ctx, 200)
+
+	lines = out.lines(t)[3:]
+	if len(lines) != 3 || lines[0]["msg"] != "three" || lines[0]["flightrec.in_flight"] != true ||
+		lines[1]["msg"] != "four" || lines[1]["flightrec.in_flight"] != nil || lines[1]["flightrec.truncated"] != nil {
+		t.Errorf("later lines %v", lines)
+	}
+	if end := lines[len(lines)-1]; end["msg"] != "request completed" || end["status"] != float64(200) ||
+		end["flightrec.flush_reason"] != "slow_request" || end["duration"] == nil || end["path"] != "/slow" {
+		t.Errorf("closing line %v", end)
+	}
+	st := rec.Stats()
+	if st.ScopesWrittenInFlight != 1 || st.ScopesFlushed != 1 || st.RecordsFlushed != 4 || st.BufferedBytes != 0 {
+		t.Errorf("stats %+v", st)
+	}
+}
+
+func TestInFlightKeepsTriggerReason(t *testing.T) {
+	var out lineBuffer
+	rec := inFlightRecorder(&out, Options{})
+	log := slog.New(rec)
+	ctx, sc := StartScope(context.Background(), rec, ScopeMeta{TraceID: "t-err"})
+	log.DebugContext(ctx, "before")
+	log.ErrorContext(ctx, "failed")
+	rec.state.sweepInFlight()
+	sc.End(ctx, 200)
+	lines := out.lines(t)
+	if len(lines) != 4 || lines[1]["msg"] != "request still running" || lines[1]["flightrec.flush_reason"] != "error_log" ||
+		lines[2]["msg"] != "before" || lines[2]["flightrec.flush_reason"] != "error_log" || lines[3]["msg"] != "request completed" {
+		t.Errorf("lines %v", lines)
+	}
+}
+
+func TestInFlightExemptions(t *testing.T) {
+	var out lineBuffer
+	rec := inFlightRecorder(&out, Options{SlowAfter: time.Minute})
+	log := slog.New(rec)
+
+	ctx1, long := StartScope(context.Background(), rec, ScopeMeta{TraceID: "t-long"})
+	LongRunning(ctx1)
+	log.DebugContext(ctx1, "sse event")
+	err := InvokeGRPCStream(context.Background(), rec, "/svc/Watch", nil, func(ctx context.Context) error {
+		log.DebugContext(ctx, "stream message")
+		rec.state.sweepInFlight()
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec.state.sweepInFlight()
+	long.End(ctx1, 200)
+
+	for _, l := range out.lines(t) {
+		if l["flightrec.in_flight"] != nil || l["msg"] == "sse event" {
+			t.Errorf("exempt scope wrote %v", l)
+		}
+	}
+	if st := rec.Stats(); st.ScopesWrittenInFlight != 0 || st.ScopesFlushed != 1 {
+		// The gRPC stream still flushes at its end for SlowAfter; LongRunning does not.
+		t.Errorf("stats %+v", st)
+	}
+}
+
+func TestInFlightAfterRaisedToSlowAfter(t *testing.T) {
+	rec := New(Options{SlowAfter: time.Minute, InFlightAfter: time.Second})
+	if got := rec.state.opts.InFlightAfter; got != time.Minute {
+		t.Errorf("InFlightAfter = %v, want 1m", got)
+	}
+}
+
+func TestInFlightTimerStops(t *testing.T) {
+	rec := New(Options{Next: slog.DiscardHandler, BufferLeveler: slog.LevelDebug, InFlightAfter: 20 * time.Millisecond})
+	log := slog.New(rec)
+	ctx, sc := StartScope(context.Background(), rec, ScopeMeta{})
+	log.DebugContext(ctx, "x")
+	deadline := time.Now().Add(5 * time.Second)
+	for rec.Stats().ScopesWrittenInFlight != 1 {
+		if time.Now().After(deadline) {
+			t.Fatal("timer did not write the scope")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	sc.End(ctx, 200)
+	deadline = time.Now().Add(5 * time.Second)
+	for {
+		rec.state.listMu.Lock()
+		stopped := rec.state.inFlightTimer == nil
+		rec.state.listMu.Unlock()
+		if stopped {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("sweep timer still armed with no scopes")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	ctx, sc = StartScope(context.Background(), rec, ScopeMeta{})
+	log.DebugContext(ctx, "y")
+	rec.state.listMu.Lock()
+	armed := rec.state.inFlightTimer != nil
+	rec.state.listMu.Unlock()
+	sc.End(ctx, 200)
+	if !armed {
+		t.Error("sweep timer not rearmed by a new scope")
+	}
+}
+
+func TestInFlightConcurrentWritesInOrder(t *testing.T) {
+	var out lineBuffer
+	rec := inFlightRecorder(&out, Options{})
+	log := slog.New(rec)
+	const scopes, records = 50, 40
+	done := make(chan struct{})
+	var sweeps sync.WaitGroup
+	sweeps.Add(1)
+	go func() {
+		defer sweeps.Done()
+		for {
+			select {
+			case <-done:
+				return
+			default:
+				rec.state.sweepInFlight()
+			}
+		}
+	}()
+	var wg sync.WaitGroup
+	for i := range scopes {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			ctx, sc := StartScope(context.Background(), rec, ScopeMeta{TraceID: "t-" + strconv.Itoa(i)})
+			for j := range records {
+				log.DebugContext(ctx, "r", "seq", j)
+				if j == records/2 {
+					time.Sleep(time.Millisecond)
+				}
+			}
+			sc.End(ctx, 200)
+		}()
+	}
+	wg.Wait()
+	close(done)
+	sweeps.Wait()
+	if st := rec.Stats(); st.ScopesWrittenInFlight == 0 {
+		t.Fatal("no scope was written in flight")
+	}
+
+	next := map[string]int{}
+	for _, l := range out.lines(t) {
+		if l["msg"] != "r" {
+			continue
+		}
+		tid := l["flightrec.trace_id"].(string)
+		if seq := int(l["seq"].(float64)); seq != next[tid] {
+			t.Fatalf("trace %s: record %d written after %d", tid, seq, next[tid]-1)
+		}
+		next[tid]++
+	}
+	for tid, n := range next {
+		if n != records {
+			t.Errorf("trace %s: %d of %d records written", tid, n, records)
+		}
+	}
+}
+
+func TestInFlightEndReportsOutcome(t *testing.T) {
+	var out lineBuffer
+	rec := inFlightRecorder(&out, Options{})
+	log := slog.New(rec)
+	ctx, sc := StartScope(context.Background(), rec, ScopeMeta{TraceID: "t-504"})
+	log.DebugContext(ctx, "waiting on bank")
+	rec.state.sweepInFlight()
+	sc.End(ctx, 504)
+	lines := out.lines(t)
+	end := lines[len(lines)-1]
+	if len(lines) != 3 || end["msg"] != "request completed" || end["status"] != float64(504) {
+		t.Errorf("lines %v", lines)
+	}
+}
+
+// blockingHandler blocks every Handle until release is closed.
+type blockingHandler struct {
+	slog.Handler
+	release chan struct{}
+	calls   atomic.Int64
+}
+
+func (h *blockingHandler) Handle(ctx context.Context, r slog.Record) error {
+	h.calls.Add(1)
+	<-h.release
+	return nil
+}
+
+func TestInFlightSweepsDoNotPileUp(t *testing.T) {
+	h := &blockingHandler{Handler: slog.DiscardHandler, release: make(chan struct{})}
+	rec := New(Options{Next: h, BufferLeveler: slog.LevelDebug, InFlightAfter: 10 * time.Millisecond})
+	log := slog.New(rec)
+	ctx, sc := StartScope(context.Background(), rec, ScopeMeta{})
+	log.DebugContext(ctx, "first")
+	deadline := time.Now().Add(5 * time.Second)
+	for h.calls.Load() == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("no sweep reached Next")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	log.DebugContext(ctx, "second") // relinks the scope while the sweep is blocked
+	before := runtime.NumGoroutine()
+	time.Sleep(200 * time.Millisecond)
+	if after := runtime.NumGoroutine(); after > before+2 {
+		t.Errorf("goroutines grew from %d to %d behind a blocked Next", before, after)
+	}
+	close(h.release)
+	sc.End(ctx, 200)
+}
+
+func TestInFlightSurvivesPanickingNext(t *testing.T) {
+	rec := inFlightRecorder(io.Discard, Options{})
+	rec.state.baseNext = panicHandler{}
+	log := slog.New(rec)
+	ctx, sc := StartScope(context.Background(), rec, ScopeMeta{})
+	log.DebugContext(ctx, "x")
+	log.DebugContext(ctx, "y")
+	rec.state.sweepInFlight() // must not panic
+	if st := rec.Stats(); st.InFlightWriteErrors != 3 || st.BufferedBytes != 0 {
+		// The still-running line and both records, each counted.
+		t.Errorf("stats %+v", st)
+	}
+	rec.state.baseNext = slog.DiscardHandler
+	sc.End(ctx, 200)
+}
+
+type panicObserver struct{}
+
+func (panicObserver) OnScopeStart(context.Context, *Scope, string) {}
+
+func (panicObserver) OnScopeTrigger(*Scope, string, string) { panic("observer failed") }
+
+func (panicObserver) OnScopeEnd(*Scope, string, bool, string) {}
+
+func TestInFlightSurvivesPanickingObserver(t *testing.T) {
+	rec := inFlightRecorder(io.Discard, Options{})
+	rec.AttachObserver(panicObserver{})
+	log := slog.New(rec)
+	ctx, sc := StartScope(context.Background(), rec, ScopeMeta{})
+	log.DebugContext(ctx, "x")
+	rec.state.sweepInFlight() // must not panic
+	if st := rec.Stats(); st.InFlightWriteErrors != 1 {
+		t.Errorf("stats %+v", st)
+	}
+	sc.End(ctx, 200)
+}
+
+type panicHandler struct{ slog.Handler }
+
+func (panicHandler) Handle(context.Context, slog.Record) error { panic("sink failed") }
+
+func TestInFlightKeepsOldTraceIDAsAlias(t *testing.T) {
+	var out lineBuffer
+	rec := inFlightRecorder(&out, Options{})
+	log := slog.New(rec)
+	ctx, sc := StartScope(context.Background(), rec, ScopeMeta{})
+	generated := sc.TraceID()
+	log.DebugContext(ctx, "before")
+	rec.state.sweepInFlight()
+	const span = "4bf92f3577b34da6a3ce929d0e0e4736"
+	if _, ok := sc.AdoptGeneratedTraceID(span); !ok {
+		t.Fatal("trace ID not adopted")
+	}
+	log.DebugContext(ctx, "after")
+	sc.End(ctx, 200)
+	lines := out.lines(t)
+	last := lines[len(lines)-2]
+	if last["msg"] != "after" || last["flightrec.trace_id"] != span || last["flightrec.request_id"] != generated {
+		t.Errorf("record after adoption %v", last)
+	}
+}
+
+func TestInFlightSkipsHijackedConnections(t *testing.T) {
+	rec := inFlightRecorder(io.Discard, Options{})
+	log := slog.New(rec)
+	srv := httptest.NewServer(HTTPMiddleware(rec)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, _, err := w.(http.Hijacker).Hijack()
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		log.DebugContext(r.Context(), "websocket frame")
+		rec.state.sweepInFlight()
+	})))
+	defer srv.Close()
+	resp, err := http.Get(srv.URL)
+	if err == nil {
+		_ = resp.Body.Close()
+	}
+	srv.Close()
+	if st := rec.Stats(); st.ScopesWrittenInFlight != 0 {
+		t.Errorf("hijacked connection written in flight: %+v", st)
+	}
+}
+
+func TestInFlightExemptAfterCollection(t *testing.T) {
+	// LongRunning or Hijack can run after the sweep collected the scope but
+	// before it is written.
+	var out lineBuffer
+	rec := inFlightRecorder(&out, Options{})
+	log := slog.New(rec)
+	ctx, sc := StartScope(context.Background(), rec, ScopeMeta{})
+	log.DebugContext(ctx, "event")
+	LongRunning(ctx)
+	sc.writeInFlight(rec.state.now())
+	if st := rec.Stats(); st.ScopesWrittenInFlight != 0 {
+		t.Errorf("scope exempted after collection was written: %+v", st)
+	}
+	if triggered, _ := sc.TriggerState(); triggered {
+		t.Error("scope exempted after collection was triggered")
+	}
+	sc.End(ctx, 200)
 }

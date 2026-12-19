@@ -43,6 +43,8 @@ Services log everything in case it is needed later, and pay to ship and store it
 3. When the request ends, the scope is kept if it logged an error, returned a 5xx, panicked, ran longer than `SlowAfter`, or called `flightrec.Flush`.
 4. Otherwise the buffer is discarded and one summary line records the duration, status and how many records were dropped.
 
+A request that hangs never ends, so with `InFlightAfter` set, its records are written while it is still running ([details](docs/reference.md#requests-that-hang)).
+
 flightrec wraps the `slog.Handler` you already use, so existing log calls, formats and backends stay as they are, and the core module has no dependencies. Memory is bounded per request and for the whole process, with a counter for every drop; see [docs/reference.md](docs/reference.md) for options and limits.
 
 ## Install

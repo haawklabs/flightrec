@@ -68,7 +68,7 @@ func TestStartJournalWritesScopeEntries(t *testing.T) {
 	var openStart scopeStart
 	for _, e := range readJournal(t, path) {
 		kinds[e.Scope] = append(kinds[e.Scope], e.Kind)
-		if e.Scope != open.jid {
+		if e.Scope != open.jid.Load() {
 			continue
 		}
 		switch e.Kind {
@@ -85,9 +85,9 @@ func TestStartJournalWritesScopeEntries(t *testing.T) {
 		}
 	}
 	want := map[uint64][]journal.Kind{
-		healthy.jid: {journal.KindStart, journal.KindRecord, journal.KindEnd},
-		failed.jid:  {journal.KindStart, journal.KindRecord, journal.KindEnd},
-		open.jid:    {journal.KindStart, journal.KindRecord, journal.KindRecord},
+		healthy.jid.Load(): {journal.KindStart, journal.KindRecord, journal.KindEnd},
+		failed.jid.Load():  {journal.KindStart, journal.KindRecord, journal.KindEnd},
+		open.jid.Load():    {journal.KindStart, journal.KindRecord, journal.KindRecord},
 	}
 	for id, w := range want {
 		if len(kinds[id]) != len(w) {
@@ -309,36 +309,6 @@ func crash(t *testing.T, rec *Recorder) {
 		t.Fatal(err)
 	}
 	js.unlock()
-}
-
-// lineBuffer collects JSON log lines.
-type lineBuffer struct {
-	mu  sync.Mutex
-	buf bytes.Buffer
-}
-
-func (b *lineBuffer) Write(p []byte) (int, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return b.buf.Write(p)
-}
-
-func (b *lineBuffer) lines(t *testing.T) []map[string]any {
-	t.Helper()
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	var out []map[string]any
-	for _, l := range strings.Split(strings.TrimSpace(b.buf.String()), "\n") {
-		if l == "" {
-			continue
-		}
-		m := map[string]any{}
-		if err := json.Unmarshal([]byte(l), &m); err != nil {
-			t.Fatalf("bad line %q: %v", l, err)
-		}
-		out = append(out, m)
-	}
-	return out
 }
 
 func TestRecoverInterruptedScopes(t *testing.T) {
@@ -1091,4 +1061,65 @@ func TestGoldenRecovery(t *testing.T) {
 		}
 		checkGolden(t, "recovery_v0.5.0", out.Bytes())
 	})
+}
+
+func TestInFlightRecoveryAfterKill(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "j")
+	var first lineBuffer
+	old := inFlightRecorder(&first, Options{})
+	if _, err := old.StartJournal(path, WithJournalSize(2<<20)); err != nil {
+		t.Fatal(err)
+	}
+	log := slog.New(old)
+	ctx, _ := StartScope(context.Background(), old, ScopeMeta{TraceID: "4bf92f3577b34da6a3ce929d0e0e4736", Path: "/hang"})
+	log.DebugContext(ctx, "written early")
+	old.state.sweepInFlight()
+	log.DebugContext(ctx, "after the write")
+	crash(t, old)
+
+	var out lineBuffer
+	rec := New(Options{Next: slog.NewJSONHandler(&out, &slog.HandlerOptions{Level: slog.LevelDebug})})
+	stop, err := rec.StartJournal(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = stop() }()
+	lines := out.lines(t)
+	if len(lines) != 2 || lines[0]["msg"] != "after the write" || lines[1]["msg"] != "request interrupted by crash" ||
+		lines[1]["path"] != "/hang" || lines[1]["flightrec.recovered_records"] != float64(1) {
+		t.Errorf("recovered %v", lines)
+	}
+}
+
+func TestInFlightRecordNotJournaledTwice(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "j")
+	old := inFlightRecorder(io.Discard, Options{})
+	if _, err := old.StartJournal(path, WithJournalSize(2<<20)); err != nil {
+		t.Fatal(err)
+	}
+	ctx, sc := StartScope(context.Background(), old, ScopeMeta{TraceID: "4bf92f3577b34da6a3ce929d0e0e4736"})
+	_ = ctx
+	// Handle's two steps with a sweep in between: buffered, written in
+	// flight, then journaled.
+	r := slog.NewRecord(time.Now(), slog.LevelDebug, "raced", 0)
+	ok, jid := sc.bufferRecord(r, old, 8, TraceContext{})
+	if !ok {
+		t.Fatal("not buffered")
+	}
+	old.state.sweepInFlight()
+	old.state.journalRecord(sc, jid, old, r, TraceContext{})
+	crash(t, old)
+
+	var out lineBuffer
+	rec := New(Options{Next: slog.NewJSONHandler(&out, &slog.HandlerOptions{Level: slog.LevelDebug})})
+	stop, err := rec.StartJournal(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = stop() }()
+	for _, l := range out.lines(t) {
+		if l["msg"] == "raced" {
+			t.Errorf("record written in flight was recovered again: %v", l)
+		}
+	}
 }

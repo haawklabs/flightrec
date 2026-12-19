@@ -139,6 +139,7 @@ func InvokeGRPCStream(
 		Method:  "gRPC",
 		Path:    fullMethod,
 	})
+	sc.inFlightExempt.Store(true)
 
 	defer func() {
 		if p := recover(); p != nil {

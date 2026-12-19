@@ -59,6 +59,8 @@ type recorderState struct {
 	retainedExpired           atomic.Uint64
 	retainedEvicted           atomic.Uint64
 	remoteFlushes             atomic.Uint64
+	scopesWrittenInFlight     atomic.Uint64
+	inFlightWriteErrors       atomic.Uint64
 	notifierPublished         atomic.Uint64
 	notifierPublishDropped    atomic.Uint64
 	notifierPublishErrors     atomic.Uint64
@@ -82,9 +84,10 @@ type recorderState struct {
 
 	retained retainedSet
 
-	listMu sync.Mutex
-	oldest *Scope
-	newest *Scope
+	listMu        sync.Mutex
+	oldest        *Scope
+	newest        *Scope
+	inFlightTimer *time.Timer // guarded by listMu
 
 	obsMu       sync.Mutex
 	observers   []ScopeObserver
@@ -137,6 +140,9 @@ func New(opts Options) *Recorder {
 	}
 	if opts.MaxPerScope > opts.MaxTotal {
 		opts.MaxPerScope = opts.MaxTotal
+	}
+	if opts.InFlightAfter > 0 && opts.InFlightAfter < opts.SlowAfter {
+		opts.InFlightAfter = opts.SlowAfter
 	}
 	if opts.Retain > 0 && opts.MaxRetained <= 0 {
 		opts.MaxRetained = DefaultMaxRetained
@@ -197,7 +203,8 @@ func (r *Recorder) Handle(ctx context.Context, rec slog.Record) error {
 	}
 
 	cloned, payloadSize := cloneAndSizeRecord(rec)
-	if !sc.bufferRecord(cloned, r, payloadSize, tc) {
+	ok, jid := sc.bufferRecord(cloned, r, payloadSize, tc)
+	if !ok {
 		// The scope has already ended; pass the late record through so it is
 		// neither silently lost nor uncounted.
 		st.recordsPassedThrough.Add(1)
@@ -205,7 +212,7 @@ func (r *Recorder) Handle(ctx context.Context, rec slog.Record) error {
 		return st.baseNext.Handle(ctx, outRec)
 	}
 	if sc.journal != nil {
-		st.journalRecord(sc, r, cloned, tc)
+		st.journalRecord(sc, jid, r, cloned, tc)
 	}
 	return nil
 }
@@ -281,6 +288,14 @@ type Stats struct {
 	RecordsHealthyDropped     uint64
 	RecordsDroppedPerScopeCap uint64
 	RecordsDroppedTotalCap    uint64
+
+	// ScopesWrittenInFlight counts scopes whose records were written while
+	// they were still running, after Options.InFlightAfter.
+	ScopesWrittenInFlight uint64
+	// InFlightWriteErrors counts records the in-flight sweep could not write
+	// because Next returned an error or panicked, and panics in observers
+	// called from the sweep.
+	InFlightWriteErrors uint64
 
 	// FlushMarkersSent counts responses that carried the Flightrec-Flush
 	// header because their scope was triggered before headers were written.
@@ -394,6 +409,8 @@ func (r *Recorder) Stats() Stats {
 		RecordsHealthyDropped:     st.recordsHealthyDropped.Load(),
 		RecordsDroppedPerScopeCap: st.recordsDroppedPerScopeCap.Load(),
 		RecordsDroppedTotalCap:    st.recordsDroppedTotalCap.Load(),
+		ScopesWrittenInFlight:     st.scopesWrittenInFlight.Load(),
+		InFlightWriteErrors:       st.inFlightWriteErrors.Load(),
 		FlushMarkersSent:          st.flushMarkersSent.Load(),
 		FlushMarkersMissed:        st.flushMarkersMissed.Load(),
 		DownstreamTriggers:        st.downstreamTriggers.Load(),

@@ -7,6 +7,7 @@ import (
 	"context"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/haawklabs/flightrec/internal/traceid"
@@ -45,11 +46,18 @@ type Scope struct {
 	// it, so the notifier and the retained index match it too.
 	aliasTraceID string
 
-	// jid and journal are set at StartScope when a journal is running and
-	// never change afterwards.
-	jid     uint64
+	// journal is set at StartScope when a journal is running and never
+	// changes afterwards. jid changes when records are written in flight.
+	jid     atomic.Uint64
 	journal *journalState
 	closed  bool
+
+	// writeMu orders in-flight writes before End's (writeMu -> mu). It is
+	// used only with Options.InFlightAfter.
+	writeMu         sync.Mutex
+	writtenInFlight bool
+	longRunning     atomic.Bool // LongRunning: no SlowAfter, no InFlightAfter
+	inFlightExempt  atomic.Bool // gRPC stream or hijacked connection
 
 	// Doubly-linked list pointers guarded by state.listMu.
 	prev   *Scope
@@ -128,6 +136,15 @@ func Flush(ctx context.Context, reason string) {
 	sc.Trigger(reason)
 }
 
+// LongRunning marks the Scope in ctx as long-running, for server-sent events,
+// websockets and long polls: SlowAfter and InFlightAfter do not apply to it.
+// Records already written in flight stay written.
+func LongRunning(ctx context.Context) {
+	if sc := scopeFromContext(ctx); sc != nil {
+		sc.longRunning.Store(true)
+	}
+}
+
 // TraceID returns the trace ID of the active Scope or OpenTelemetry span in
 // ctx, or "" if none is present.
 func TraceID(ctx context.Context) string {
@@ -189,7 +206,7 @@ func (s *Scope) trigger(reason string) bool {
 // response headers are sent, instead of only at End.
 func (s *Scope) triggerIfSlow() {
 	st := s.state
-	if st == nil || st.opts.SlowAfter <= 0 {
+	if st == nil || st.opts.SlowAfter <= 0 || s.longRunning.Load() {
 		return
 	}
 	if st.now().Sub(s.startTime) >= st.opts.SlowAfter {
@@ -206,6 +223,10 @@ func (s *Scope) End(ctx context.Context, statusCode int) {
 
 func (s *Scope) endWithSummaryAttr(ctx context.Context, statusCode int, extraSummaryAttr slog.Attr) {
 	st := s.state
+	if st.opts.InFlightAfter > 0 {
+		s.writeMu.Lock()
+		defer s.writeMu.Unlock()
+	}
 	now := st.now()
 	duration := now.Sub(s.startTime)
 
@@ -221,7 +242,7 @@ func (s *Scope) endWithSummaryAttr(ctx context.Context, statusCode int, extraSum
 		s.triggered = true
 		s.triggerReason = httpStatusReason(statusCode)
 	}
-	if st.opts.SlowAfter > 0 && duration >= st.opts.SlowAfter && !s.triggered {
+	if st.opts.SlowAfter > 0 && duration >= st.opts.SlowAfter && !s.triggered && !s.longRunning.Load() {
 		s.triggered = true
 		s.triggerReason = "slow_request"
 	}
@@ -249,6 +270,7 @@ func (s *Scope) endWithSummaryAttr(ctx context.Context, statusCode int, extraSum
 	reason := s.triggerReason
 	truncated := s.truncated
 	droppedInScope := s.droppedInScope
+	writtenInFlight := s.writtenInFlight
 
 	var entries []bufferedEntry
 	var freedBytes int64
@@ -276,7 +298,11 @@ func (s *Scope) endWithSummaryAttr(ctx context.Context, statusCode int, extraSum
 
 	if triggered {
 		st.scopesFlushed.Add(1)
-		st.writeFlushed(ctx, entries, traceID, alias, reason, truncated, droppedInScope)
+		st.writeFlushed(ctx, entries, traceID, alias, reason, truncated, droppedInScope, false)
+		if writtenInFlight {
+			// Part of the request was written while it ran: say how it ended.
+			st.writeEnded(ctx, now, duration, s.meta, traceID, alias, reason, statusCode, extraSummaryAttr)
+		}
 		// After the records reached Next: a crash while writing them
 		// recovers them again rather than losing them.
 		st.journalEnd(s)
@@ -338,6 +364,35 @@ func (s *Scope) endWithSummaryAttr(ctx context.Context, statusCode int, extraSum
 	st.notifyScopeEnd(s, traceID, false, "")
 }
 
+// writeEnded writes the line that closes a request whose records were written
+// while it ran, so its outcome and duration are not lost.
+func (st *recorderState) writeEnded(ctx context.Context, now time.Time, duration time.Duration, meta ScopeMeta, traceID, alias, reason string, statusCode int, extra slog.Attr) {
+	rec := slog.NewRecord(now, slog.LevelInfo, "request completed", 0)
+	rec.AddAttrs(
+		slog.String("flightrec.trace_id", traceID),
+		slog.String("flightrec.flush_reason", reason),
+		slog.Duration("duration", duration),
+	)
+	if !extra.Equal(slog.Attr{}) {
+		rec.AddAttrs(extra)
+	} else if statusCode > 0 {
+		rec.AddAttrs(slog.Int("status", statusCode))
+	}
+	if meta.Method != "" {
+		rec.AddAttrs(slog.String("method", meta.Method))
+	}
+	if meta.Path != "" {
+		rec.AddAttrs(slog.String("path", meta.Path))
+	}
+	if alias != "" {
+		rec.AddAttrs(slog.String("flightrec.request_id", alias))
+	}
+	if tid, ok := ParseTraceIDHex(traceID); ok && !st.extractTraceContext(ctx).HasTraceID() {
+		ctx = st.injectTraceContext(ctx, TraceContext{TraceID: tid})
+	}
+	_ = st.baseNext.Handle(ctx, rec)
+}
+
 func httpStatusReason(code int) string {
 	switch code {
 	case 500:
@@ -393,7 +448,9 @@ func (s *Scope) AdoptGeneratedTraceID(traceID string) (string, bool) {
 		return "", false
 	}
 	old := s.meta.TraceID
-	keepAlias := s.idSource == idHeader
+	// Records already written in flight carry the old ID: keep it as an alias
+	// so the request's lines can still be matched.
+	keepAlias := s.idSource == idHeader || s.writtenInFlight
 	s.meta.TraceID = traceID
 	s.idSource = idExplicit
 	if keepAlias {
@@ -439,22 +496,25 @@ type bufferedEntry struct {
 	traceCtx TraceContext
 }
 
-func (s *Scope) bufferRecord(rec slog.Record, recorder *Recorder, payloadSize int64, tc TraceContext) bool {
+// bufferRecord also returns the journal ID current when rec was buffered,
+// for journalRecord.
+func (s *Scope) bufferRecord(rec slog.Record, recorder *Recorder, payloadSize int64, tc TraceContext) (bool, uint64) {
 	st := s.state
 	maxPerScope := st.opts.MaxPerScope
 
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
-		return false
+		return false, 0
 	}
 
 	if entrySlotSize+payloadSize > maxPerScope {
 		s.truncated = true
 		s.droppedInScope++
+		jid := s.jid.Load()
 		s.mu.Unlock()
 		st.recordsDroppedPerScopeCap.Add(1)
-		return true
+		return true, jid
 	}
 
 	prevBytes := s.bytes
@@ -496,6 +556,7 @@ func (s *Scope) bufferRecord(rec slog.Record, recorder *Recorder, payloadSize in
 		// can never be re-linked after End. Lock order is always s.mu -> listMu.
 		st.ensureLinked(s)
 	}
+	jid := s.jid.Load()
 	s.mu.Unlock()
 
 	st.recordsBuffered.Add(1)
@@ -503,7 +564,7 @@ func (s *Scope) bufferRecord(rec slog.Record, recorder *Recorder, payloadSize in
 	if newTotal > st.opts.MaxTotal {
 		st.enforceTotalCap(s)
 	}
-	return true
+	return true, jid
 }
 
 func (s *Scope) initRingLocked(payloadSize, maxPerScope int64) {
@@ -636,8 +697,149 @@ func (st *recorderState) ensureLinked(sc *Scope) {
 		}
 		st.newest = sc
 		sc.inList = true
+		if st.opts.InFlightAfter > 0 && st.inFlightTimer == nil {
+			st.inFlightTimer = time.AfterFunc(st.inFlightInterval(), st.sweepInFlight)
+		}
 	}
 	st.listMu.Unlock()
+}
+
+// inFlightInterval is how often scopes are checked against InFlightAfter.
+func (st *recorderState) inFlightInterval() time.Duration {
+	return max(st.opts.InFlightAfter/4, 10*time.Millisecond)
+}
+
+// sweepInFlight runs from a timer while scopes hold buffered records. It
+// writes the records of scopes that have run for InFlightAfter. Only scopes
+// with buffered records are on the list; a written scope rejoins it with its
+// next record, so later records are written on later sweeps.
+func (st *recorderState) sweepInFlight() {
+	now := st.now()
+	cutoff := now.Add(-st.opts.InFlightAfter)
+	var due []*Scope
+	st.listMu.Lock()
+	for sc := st.oldest; sc != nil; sc = sc.next {
+		if !sc.startTime.After(cutoff) && !sc.inFlightExemptNow() {
+			due = append(due, sc)
+		}
+	}
+	st.listMu.Unlock()
+	for _, sc := range due {
+		sc.writeInFlight(now)
+	}
+	// Rearm only after the writes, so a slow or blocked Next delays the next
+	// sweep instead of starting more. While inFlightTimer is set,
+	// ensureLinked arms no other.
+	st.listMu.Lock()
+	if st.inFlightTimer != nil {
+		st.inFlightTimer.Stop()
+	}
+	if st.oldest == nil {
+		st.inFlightTimer = nil
+	} else {
+		st.inFlightTimer = time.AfterFunc(st.inFlightInterval(), st.sweepInFlight)
+	}
+	st.listMu.Unlock()
+}
+
+// writeInFlight writes the buffered records of a scope that is still running.
+// An untriggered scope is triggered with slow_request first. The first write
+// adds a "request still running" record.
+func (s *Scope) writeInFlight(now time.Time) {
+	st := s.state
+	// This runs on a timer goroutine, where a panic in an observer or the
+	// hub would end the process; on the request path the server recovers it.
+	// Panics from Next are handled per record by writeInFlightRecord.
+	defer func() {
+		if recover() != nil {
+			st.inFlightWriteErrors.Add(1)
+		}
+	}()
+	s.mu.Lock()
+	if s.closed || s.count == 0 || s.inFlightExemptNow() {
+		s.mu.Unlock()
+		return
+	}
+	triggered := s.triggered
+	s.mu.Unlock()
+	if !triggered {
+		// Before writeMu: an observer may end the scope from its callback.
+		s.trigger("slow_request")
+	}
+
+	// While writeMu is held End cannot run, so the scope stays open.
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+
+	s.mu.Lock()
+	if s.closed || s.count == 0 || s.inFlightExemptNow() {
+		// Ended, exempted, or enforceTotalCap dropped the records, in between.
+		s.mu.Unlock()
+		return
+	}
+	entries, freed := s.drainAndReleasePoolLocked()
+	st.unlinkScope(s)
+	traceID, alias := s.meta.TraceID, s.aliasTraceID
+	method, path := s.meta.Method, s.meta.Path
+	reason := s.triggerReason
+	truncated, dropped := s.truncated, s.droppedInScope
+	// Reported with this write; End reports only what is dropped later.
+	s.truncated, s.droppedInScope = false, 0
+	first := !s.writtenInFlight
+	s.writtenInFlight = true
+	oldJID, rotated := st.journalRotate(s)
+	s.mu.Unlock()
+
+	st.totalBytes.Add(-freed)
+	ctx := context.Background()
+	if tid, ok := ParseTraceIDHex(traceID); ok {
+		ctx = st.injectTraceContext(ctx, TraceContext{TraceID: tid})
+	}
+	if first {
+		st.scopesWrittenInFlight.Add(1)
+		rec := slog.NewRecord(now, slog.LevelWarn, "request still running", 0)
+		rec.AddAttrs(
+			slog.String("flightrec.trace_id", traceID),
+			slog.String("flightrec.flush_reason", reason),
+			slog.Bool("flightrec.in_flight", true),
+			slog.Duration("duration", now.Sub(s.startTime)),
+		)
+		if method != "" {
+			rec.AddAttrs(slog.String("method", method))
+		}
+		if path != "" {
+			rec.AddAttrs(slog.String("path", path))
+		}
+		if alias != "" {
+			rec.AddAttrs(slog.String("flightrec.request_id", alias))
+		}
+		st.writeInFlightRecord(ctx, rec)
+	}
+	st.writeFlushed(context.Background(), entries, traceID, alias, reason, truncated, dropped, true)
+	if rotated {
+		st.journalEndID(s, oldJID)
+	}
+}
+
+// inFlightExemptNow reports whether the scope became exempt from
+// InFlightAfter after the sweep collected it: LongRunning, a gRPC stream or a
+// hijacked connection.
+func (s *Scope) inFlightExemptNow() bool {
+	return s.longRunning.Load() || s.inFlightExempt.Load()
+}
+
+// writeInFlightRecord writes a record from the in-flight sweep. A failing or
+// panicking Next loses only that record, counted in
+// Stats.InFlightWriteErrors, so the batch and the journal stay consistent.
+func (st *recorderState) writeInFlightRecord(ctx context.Context, rec slog.Record) {
+	defer func() {
+		if recover() != nil {
+			st.inFlightWriteErrors.Add(1)
+		}
+	}()
+	if err := st.baseNext.Handle(ctx, rec); err != nil {
+		st.inFlightWriteErrors.Add(1)
+	}
 }
 
 func (st *recorderState) unlinkScope(sc *Scope) {

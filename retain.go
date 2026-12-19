@@ -232,7 +232,7 @@ func (st *recorderState) flushRetained(ctx context.Context, traceID, reason stri
 	for _, rs := range scopes {
 		st.scopesFlushed.Add(1)
 		st.retainedFlushed.Add(1)
-		st.writeFlushed(ctx, rs.entries, rs.traceID, rs.alias, reason, rs.truncated, rs.dropped)
+		st.writeFlushed(ctx, rs.entries, rs.traceID, rs.alias, reason, rs.truncated, rs.dropped, false)
 	}
 	return len(scopes)
 }
@@ -243,7 +243,7 @@ func (st *recorderState) flushRetained(ctx context.Context, traceID, reason stri
 // alias, when set, is the request header ID the scope was known by before it
 // adopted a span's trace; it is written as flightrec.request_id so the logs
 // can still be found by it.
-func (st *recorderState) writeFlushed(ctx context.Context, entries []bufferedEntry, traceID, alias, reason string, truncated bool, dropped uint64) {
+func (st *recorderState) writeFlushed(ctx context.Context, entries []bufferedEntry, traceID, alias, reason string, truncated bool, dropped uint64, inFlight bool) {
 	scopeTraceBytes, hasScopeTraceBytes := ParseTraceIDHex(traceID)
 	if len(entries) == 0 && truncated {
 		// Every buffered record was dropped (memory limits, or one record
@@ -256,6 +256,9 @@ func (st *recorderState) writeFlushed(ctx context.Context, entries []bufferedEnt
 			slog.Bool("flightrec.truncated", true),
 			slog.Uint64("flightrec.dropped_records", dropped),
 		)
+		if inFlight {
+			rec.AddAttrs(slog.Bool("flightrec.in_flight", true))
+		}
 		if alias != "" {
 			rec.AddAttrs(slog.String("flightrec.request_id", alias))
 		}
@@ -263,7 +266,7 @@ func (st *recorderState) writeFlushed(ctx context.Context, entries []bufferedEnt
 		if hasScopeTraceBytes {
 			tctx = st.injectTraceContext(ctx, TraceContext{TraceID: scopeTraceBytes})
 		}
-		_ = st.baseNext.Handle(tctx, rec)
+		st.handleFlushed(tctx, rec, inFlight)
 		return
 	}
 	for i, e := range entries {
@@ -275,9 +278,20 @@ func (st *recorderState) writeFlushed(ctx context.Context, entries []bufferedEnt
 		if alias != "" {
 			outRec.AddAttrs(slog.String("flightrec.request_id", alias))
 		}
-		_ = st.baseNext.Handle(st.injectTraceContext(ctx, tc), outRec)
+		if inFlight {
+			outRec.AddAttrs(slog.Bool("flightrec.in_flight", true))
+		}
+		st.handleFlushed(st.injectTraceContext(ctx, tc), outRec, inFlight)
 	}
 	st.recordsFlushed.Add(uint64(len(entries)))
+}
+
+func (st *recorderState) handleFlushed(ctx context.Context, rec slog.Record, inFlight bool) {
+	if inFlight {
+		st.writeInFlightRecord(ctx, rec)
+		return
+	}
+	_ = st.baseNext.Handle(ctx, rec)
 }
 
 // snapshotAnyValues replaces slog.KindAny attribute values in entries, and in

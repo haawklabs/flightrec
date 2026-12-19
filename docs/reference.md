@@ -9,9 +9,16 @@ Options, trace ID rules, log attributes, flush reasons and limits. The API itsel
 | `PassLeveler` | `slog.LevelWarn` | Records at or above this level inside a scope are written immediately |
 | `BufferLeveler` | `slog.LevelDebug` | Records at or above this level, and below `PassLeveler`, are buffered |
 | `SlowAfter` | off | Requests that take this long or longer are kept |
+| `InFlightAfter` | off | Requests still running after this long have their records written without waiting for the end, so a hang is visible (see below) |
 | `DisableHealthySummary` | `false` | Turns off the summary line for healthy requests |
 
 Set both levels explicitly, as in the quick start. Outside a scope, records are delegated to `Next.Enabled` and `Next.Handle` unchanged; inside a scope, flushed records bypass `Next`'s level so debug detail for failed requests is never lost (see [Level Filtering](https://pkg.go.dev/github.com/haawklabs/flightrec#hdr-Level_Filtering)).
+
+## Requests that hang
+
+Records are normally written when a request ends, so a request that hangs writes nothing. With `InFlightAfter`, a sweep every quarter of that time finds requests that have run that long and writes their buffered records, after one Warn line, `request still running`, with the duration, method and path. Records logged later are written by the next sweeps, and the rest when the request ends, followed by a `request completed` line with its status and duration, so the outcome is not lost. A sweep never overlaps another: if `Next` blocks, the next sweep waits. Records written this way carry `flightrec.in_flight`. A request that was not already kept is kept with reason `slow_request`, the same reason as at its end, so the flush marker and notifier work with older versions.
+
+gRPC streams and hijacked HTTP connections (websockets) are not swept, since staying open is their job. Call `flightrec.LongRunning(ctx)` in handlers for server-sent events or long polls: neither `InFlightAfter` nor `SlowAfter` then applies to the request. A value of `InFlightAfter` below `SlowAfter` is raised to `SlowAfter`. Only requests that buffered a record are found; a hang before the first debug record writes nothing until it ends. After a hard kill with `StartJournal` running, the next start recovers the records that were not yet written, plus the summary line.
 
 ## Limit memory
 
@@ -57,6 +64,7 @@ slog.Info("flightrec",
 | `flightrec.dropped_spans` | the exported root span of a healthy trace (`otelflightrec`, `HealthyExportRootOnly`) | Child spans dropped because the trace was healthy |
 | `flightrec.request_id` | records and the summary line of a request whose header ID was replaced by its OpenTelemetry span's trace | The request header ID the request arrived with |
 | `flightrec.retained_records` | the summary line, with `Retain` | Records kept for a later remote flush instead of being dropped |
+| `flightrec.in_flight` | records written while the request was still running, and the `request still running` line (`InFlightAfter`) | The request had not ended when the record was written |
 
 | Trigger | `flightrec.flush_reason` |
 | --- | --- |
@@ -64,7 +72,7 @@ slog.Info("flightrec",
 | Response status 500 or above | `http_500`, `http_502`, `http_503`, `http_504`, `http_5xx` |
 | A gRPC server fault (`Unknown`, `DeadlineExceeded`, `Unimplemented`, `Internal`, `Unavailable`, `DataLoss`) or non-gRPC error (client codes like `NotFound`, `InvalidArgument`, `Canceled` do not flush; `DeadlineExceeded` does flush) | `grpc_error` |
 | The handler panicked, except `http.ErrAbortHandler` (the panic is re-raised after the flush) | `panic` |
-| The request took `SlowAfter` or longer | `slow_request` |
+| The request took `SlowAfter` or longer, or was still running after `InFlightAfter` | `slow_request` |
 | A span in the trace ended with `codes.Error` or recorded an `"exception"` event, or exceeded `SlowAfter` (`otelflightrec`). A client span whose remote answered with a client error (a gRPC code such as `NotFound`, or an HTTP status below 500) does not trigger: that service decided the request was not a failure | `span_error`, `span_exception`, `slow_trace` |
 | The code called `flightrec.Flush(ctx, reason)` or `otelflightrec.FlushTrace(ctx, sp, reason)` | the reason given |
 | A service this request called kept its logs (`NewTransport`, gRPC client interceptors) | `downstream:<reason>` |
