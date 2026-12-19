@@ -270,6 +270,7 @@ func (s *Scope) endWithSummaryAttr(ctx context.Context, statusCode int, extraSum
 	reason := s.triggerReason
 	truncated := s.truncated
 	droppedInScope := s.droppedInScope
+	writtenInFlight := s.writtenInFlight
 
 	var entries []bufferedEntry
 	var freedBytes int64
@@ -298,6 +299,10 @@ func (s *Scope) endWithSummaryAttr(ctx context.Context, statusCode int, extraSum
 	if triggered {
 		st.scopesFlushed.Add(1)
 		st.writeFlushed(ctx, entries, traceID, alias, reason, truncated, droppedInScope, false)
+		if writtenInFlight {
+			// Part of the request was written while it ran: say how it ended.
+			st.writeEnded(ctx, now, duration, s.meta, traceID, alias, reason, statusCode, extraSummaryAttr)
+		}
 		// After the records reached Next: a crash while writing them
 		// recovers them again rather than losing them.
 		st.journalEnd(s)
@@ -357,6 +362,35 @@ func (s *Scope) endWithSummaryAttr(ctx context.Context, statusCode int, extraSum
 		_ = st.baseNext.Handle(summaryCtx, summary)
 	}
 	st.notifyScopeEnd(s, traceID, false, "")
+}
+
+// writeEnded writes the line that closes a request whose records were written
+// while it ran, so its outcome and duration are not lost.
+func (st *recorderState) writeEnded(ctx context.Context, now time.Time, duration time.Duration, meta ScopeMeta, traceID, alias, reason string, statusCode int, extra slog.Attr) {
+	rec := slog.NewRecord(now, slog.LevelInfo, "request completed", 0)
+	rec.AddAttrs(
+		slog.String("flightrec.trace_id", traceID),
+		slog.String("flightrec.flush_reason", reason),
+		slog.Duration("duration", duration),
+	)
+	if !extra.Equal(slog.Attr{}) {
+		rec.AddAttrs(extra)
+	} else if statusCode > 0 {
+		rec.AddAttrs(slog.Int("status", statusCode))
+	}
+	if meta.Method != "" {
+		rec.AddAttrs(slog.String("method", meta.Method))
+	}
+	if meta.Path != "" {
+		rec.AddAttrs(slog.String("path", meta.Path))
+	}
+	if alias != "" {
+		rec.AddAttrs(slog.String("flightrec.request_id", alias))
+	}
+	if tid, ok := ParseTraceIDHex(traceID); ok && !st.extractTraceContext(ctx).HasTraceID() {
+		ctx = st.injectTraceContext(ctx, TraceContext{TraceID: tid})
+	}
+	_ = st.baseNext.Handle(ctx, rec)
 }
 
 func httpStatusReason(code int) string {
@@ -462,22 +496,25 @@ type bufferedEntry struct {
 	traceCtx TraceContext
 }
 
-func (s *Scope) bufferRecord(rec slog.Record, recorder *Recorder, payloadSize int64, tc TraceContext) bool {
+// bufferRecord also returns the journal ID current when rec was buffered,
+// for journalRecord.
+func (s *Scope) bufferRecord(rec slog.Record, recorder *Recorder, payloadSize int64, tc TraceContext) (bool, uint64) {
 	st := s.state
 	maxPerScope := st.opts.MaxPerScope
 
 	s.mu.Lock()
 	if s.closed {
 		s.mu.Unlock()
-		return false
+		return false, 0
 	}
 
 	if entrySlotSize+payloadSize > maxPerScope {
 		s.truncated = true
 		s.droppedInScope++
+		jid := s.jid.Load()
 		s.mu.Unlock()
 		st.recordsDroppedPerScopeCap.Add(1)
-		return true
+		return true, jid
 	}
 
 	prevBytes := s.bytes
@@ -519,6 +556,7 @@ func (s *Scope) bufferRecord(rec slog.Record, recorder *Recorder, payloadSize in
 		// can never be re-linked after End. Lock order is always s.mu -> listMu.
 		st.ensureLinked(s)
 	}
+	jid := s.jid.Load()
 	s.mu.Unlock()
 
 	st.recordsBuffered.Add(1)
@@ -526,7 +564,7 @@ func (s *Scope) bufferRecord(rec slog.Record, recorder *Recorder, payloadSize in
 	if newTotal > st.opts.MaxTotal {
 		st.enforceTotalCap(s)
 	}
-	return true
+	return true, jid
 }
 
 func (s *Scope) initRingLocked(payloadSize, maxPerScope int64) {
@@ -685,15 +723,23 @@ func (st *recorderState) sweepInFlight() {
 			due = append(due, sc)
 		}
 	}
+	st.listMu.Unlock()
+	for _, sc := range due {
+		sc.writeInFlight(now)
+	}
+	// Rearm only after the writes, so a slow or blocked Next delays the next
+	// sweep instead of starting more. While inFlightTimer is set,
+	// ensureLinked arms no other.
+	st.listMu.Lock()
+	if st.inFlightTimer != nil {
+		st.inFlightTimer.Stop()
+	}
 	if st.oldest == nil {
 		st.inFlightTimer = nil
 	} else {
 		st.inFlightTimer = time.AfterFunc(st.inFlightInterval(), st.sweepInFlight)
 	}
 	st.listMu.Unlock()
-	for _, sc := range due {
-		sc.writeInFlight(now)
-	}
 }
 
 // writeInFlight writes the buffered records of a scope that is still running.
@@ -701,10 +747,6 @@ func (st *recorderState) sweepInFlight() {
 // adds a "request still running" record.
 func (s *Scope) writeInFlight(now time.Time) {
 	st := s.state
-	// While writeMu is held End cannot run, so the scope stays open.
-	s.writeMu.Lock()
-	defer s.writeMu.Unlock()
-
 	s.mu.Lock()
 	if s.closed || s.count == 0 {
 		s.mu.Unlock()
@@ -713,12 +755,20 @@ func (s *Scope) writeInFlight(now time.Time) {
 	triggered := s.triggered
 	s.mu.Unlock()
 	if !triggered {
+		// Before writeMu: an observer may end the scope from its callback.
 		s.trigger("slow_request")
 	}
 
+	// While writeMu is held End cannot run, so the scope stays open.
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	// This runs on a timer goroutine, where a panic in Next would end the
+	// process; on the request path the server recovers it.
+	defer func() { _ = recover() }()
+
 	s.mu.Lock()
-	if s.count == 0 {
-		// enforceTotalCap dropped the records in between.
+	if s.closed || s.count == 0 {
+		// Ended, or enforceTotalCap dropped the records, in between.
 		s.mu.Unlock()
 		return
 	}

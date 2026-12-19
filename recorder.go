@@ -202,7 +202,8 @@ func (r *Recorder) Handle(ctx context.Context, rec slog.Record) error {
 	}
 
 	cloned, payloadSize := cloneAndSizeRecord(rec)
-	if !sc.bufferRecord(cloned, r, payloadSize, tc) {
+	ok, jid := sc.bufferRecord(cloned, r, payloadSize, tc)
+	if !ok {
 		// The scope has already ended; pass the late record through so it is
 		// neither silently lost nor uncounted.
 		st.recordsPassedThrough.Add(1)
@@ -210,7 +211,7 @@ func (r *Recorder) Handle(ctx context.Context, rec slog.Record) error {
 		return st.baseNext.Handle(ctx, outRec)
 	}
 	if sc.journal != nil {
-		st.journalRecord(sc, r, cloned, tc)
+		st.journalRecord(sc, jid, r, cloned, tc)
 	}
 	return nil
 }

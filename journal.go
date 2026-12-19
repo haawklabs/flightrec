@@ -194,13 +194,14 @@ func (st *recorderState) journalAppendStart(js *journalState, sc *Scope, jid uin
 	putScratch(bp, b)
 }
 
-// journalRecord writes a buffered record of sc to its journal.
-func (st *recorderState) journalRecord(sc *Scope, r *Recorder, rec slog.Record, tc TraceContext) {
+// journalRecord writes a buffered record of sc to its journal under jid, the
+// ID current when the record was buffered. If the ID has changed since, the
+// record was already written in flight and is not journaled again.
+func (st *recorderState) journalRecord(sc *Scope, jid uint64, r *Recorder, rec slog.Record, tc TraceContext) {
 	js := sc.journal
-	if js == nil || st.journal.Load() != js {
+	if js == nil || st.journal.Load() != js || sc.jid.Load() != jid {
 		return
 	}
-	jid := sc.jid.Load()
 	bp := journalScratch.Get().(*[]byte)
 	b := appendJournalRecord((*bp)[:0], r, rec, tc)
 	if len(b) > journal.MaxPayload {
@@ -240,8 +241,9 @@ func (st *recorderState) journalEndID(sc *Scope, jid uint64) {
 // journalRotate moves sc to a new journal ID after its records were written
 // while it runs, and returns the old ID for journalEndID once the write is
 // done. Recovery then skips the written records but still reports the
-// request if the process is killed. Callers hold sc.mu, so a record buffered
-// after the drain is journaled under the new ID.
+// request if the process is killed. Callers hold sc.mu: a record buffered
+// after the drain is journaled under the new ID, and journalRecord skips one
+// buffered before it.
 func (st *recorderState) journalRotate(sc *Scope) (uint64, bool) {
 	js := sc.journal
 	if js == nil || st.journal.Load() != js {
