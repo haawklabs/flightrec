@@ -22,9 +22,16 @@ const logsPerRequest = 20
 // BenchmarkPlainSlog_JSON measures standard slog.JSONHandler serializing all
 // 20 debug/info log calls per request directly to io.Discard.
 func BenchmarkPlainSlog_JSON(b *testing.B) {
-	logger := slog.New(slog.NewJSONHandler(io.Discard, &slog.HandlerOptions{
-		Level: slog.LevelDebug,
-	}))
+	benchPlainSlog(b, slog.NewJSONHandler(io.Discard, &slog.HandlerOptions{Level: slog.LevelDebug}))
+}
+
+// BenchmarkPlainSlog_Text is BenchmarkPlainSlog_JSON with slog.TextHandler.
+func BenchmarkPlainSlog_Text(b *testing.B) {
+	benchPlainSlog(b, slog.NewTextHandler(io.Discard, &slog.HandlerOptions{Level: slog.LevelDebug}))
+}
+
+func benchPlainSlog(b *testing.B, h slog.Handler) {
+	logger := slog.New(h)
 	ctx := context.Background()
 	b.ReportAllocs()
 	b.ResetTimer()
@@ -39,8 +46,18 @@ func BenchmarkPlainSlog_JSON(b *testing.B) {
 // BenchmarkFlightRec_BufferedAndDropped measures a healthy request with 20
 // buffered debug logs that are dropped at request end (emitting 1 summary record).
 func BenchmarkFlightRec_BufferedAndDropped(b *testing.B) {
+	benchBufferedAndDropped(b, slog.NewJSONHandler(io.Discard, nil))
+}
+
+// BenchmarkFlightRec_BufferedAndDropped_Text is
+// BenchmarkFlightRec_BufferedAndDropped with slog.TextHandler.
+func BenchmarkFlightRec_BufferedAndDropped_Text(b *testing.B) {
+	benchBufferedAndDropped(b, slog.NewTextHandler(io.Discard, nil))
+}
+
+func benchBufferedAndDropped(b *testing.B, next slog.Handler) {
 	rec := flightrec.New(flightrec.Options{
-		Next:          slog.NewJSONHandler(io.Discard, nil),
+		Next:          next,
 		PassLeveler:   slog.LevelWarn,
 		BufferLeveler: slog.LevelDebug,
 	})
