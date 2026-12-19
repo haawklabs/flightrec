@@ -4,6 +4,10 @@ All notable changes to `flightrec` are documented in this file. This project adh
 
 ## [Unreleased]
 
+## [v0.10.0, grpcflightrec/v0.5.1] - 2026-12-19
+
+Modules released: core `v0.10.0` and `grpcflightrec/v0.5.1` (dependency update only). `otelflightrec`, `notifier/redisnotifier` and `notifier/natsnotifier` are unchanged at `v0.4.0`, `v0.5.0` and `v0.5.0` and work with core `v0.10.0`. Both new options are off by default; with them off, behaviour and benchmarks are unchanged.
+
 ### Added
 - Add a runnable `Recorder.Stats` example showing per-request cap drops separately from healthy-request drops.
 - Add a runnable background worker example that keeps debug logs only for the failed job.
