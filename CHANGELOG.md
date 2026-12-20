@@ -4,6 +4,9 @@ All notable changes to `flightrec` are documented in this file. This project adh
 
 ## [Unreleased]
 
+### Documentation
+- Add a runnable `flightrec.LongRunning` example showing that a long-running scope ignores `SlowAfter`, with a matching request that flushes its debug records as `slow_request`.
+
 ## [v0.10.0, grpcflightrec/v0.5.1] - 2026-12-19
 
 Modules released: core `v0.10.0` and `grpcflightrec/v0.5.1` (dependency update only). `otelflightrec`, `notifier/redisnotifier` and `notifier/natsnotifier` are unchanged at `v0.4.0`, `v0.5.0` and `v0.5.0` and work with core `v0.10.0`. Both new options are off by default; with them off, behaviour and benchmarks are unchanged.

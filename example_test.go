@@ -253,3 +253,58 @@ func ExampleRecorder_StartJournal() {
 	}
 	defer func() { _ = stop() }() // after the server has drained its requests
 }
+
+// ExampleLongRunning shows flightrec.LongRunning for streaming handlers. A
+// long-running scope ignores SlowAfter, so nothing is written when it ends.
+// The same request without that flag flushes its debug records as slow_request.
+func ExampleLongRunning() {
+	var quiet bytes.Buffer
+	quietRec := flightrec.New(flightrec.Options{
+		Next:                  slog.NewJSONHandler(&quiet, nil),
+		BufferLeveler:         slog.LevelDebug,
+		SlowAfter:             10 * time.Millisecond,
+		DisableHealthySummary: true,
+	})
+	quietLogger := slog.New(quietRec)
+
+	ctx, sc := flightrec.StartScope(context.Background(), quietRec, flightrec.ScopeMeta{TraceID: "sse-1", Method: "GET", Path: "/events"})
+	flightrec.LongRunning(ctx)
+	quietLogger.DebugContext(ctx, "subscribed client", "client", "web")
+	time.Sleep(25 * time.Millisecond) // past SlowAfter, which does not apply here
+	quietLogger.DebugContext(ctx, "heartbeat", "seq", 1)
+	sc.End(ctx, http.StatusOK)
+
+	quietLines := 0
+	if s := strings.TrimSpace(quiet.String()); s != "" {
+		quietLines = len(strings.Split(s, "\n"))
+	}
+	fmt.Println("long-running lines:", quietLines)
+
+	// The same request, without LongRunning, flushes when it ends.
+	var slow bytes.Buffer
+	slowRec := flightrec.New(flightrec.Options{
+		Next:          slog.NewJSONHandler(&slow, nil),
+		BufferLeveler: slog.LevelDebug,
+		SlowAfter:     10 * time.Millisecond,
+	})
+	slowLogger := slog.New(slowRec)
+
+	ctx2, sc2 := flightrec.StartScope(context.Background(), slowRec, flightrec.ScopeMeta{TraceID: "sse-2", Method: "GET", Path: "/events"})
+	slowLogger.DebugContext(ctx2, "subscribed client", "client", "web")
+	time.Sleep(25 * time.Millisecond)
+	slowLogger.DebugContext(ctx2, "heartbeat", "seq", 1)
+	sc2.End(ctx2, http.StatusOK)
+
+	for _, line := range strings.Split(strings.TrimSpace(slow.String()), "\n") {
+		if line == "" {
+			continue
+		}
+		var m map[string]any
+		_ = json.Unmarshal([]byte(line), &m)
+		fmt.Printf("msg=%q reason=%v\n", m["msg"], m["flightrec.flush_reason"])
+	}
+	// Output:
+	// long-running lines: 0
+	// msg="subscribed client" reason=slow_request
+	// msg="heartbeat" reason=slow_request
+}
