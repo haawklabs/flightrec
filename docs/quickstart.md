@@ -45,7 +45,7 @@ The three changes are: create the recorder around your handler, set it as the de
 
 ## Using chi or Echo
 
-Reuse the recorder and default logger from the example above. Register the middleware before handling requests and keep using the request context when logging. These alternatives use chi v5 and Echo v4:
+Reuse the recorder and default logger from the example above. Wrap the router before serving requests and keep using the request context when logging. These alternatives use chi v5 and Echo v4:
 
 ```go
 package routerexample
@@ -71,16 +71,15 @@ func chiRouter(rec *flightrec.Recorder) http.Handler {
 
 func echoRouter(rec *flightrec.Recorder) http.Handler {
 	e := echo.New()
-	e.Use(echo.WrapMiddleware(flightrec.HTTPMiddleware(rec)))
 	e.GET("/checkout", func(c echo.Context) error {
 		slog.DebugContext(c.Request().Context(), "loaded cart")
-		return c.NoContent(http.StatusInternalServerError)
+		return echo.NewHTTPError(http.StatusInternalServerError)
 	})
-	return e
+	return flightrec.HTTPMiddleware(rec)(e)
 }
 ```
 
-Serve either returned handler. Sending `GET /checkout` to it writes HTTP 500 and keeps the buffered `loaded cart` log. The middleware records the request URL path, not the router's route pattern. In the Echo example, `NoContent` writes the 500 inside the wrapped handler; returning an error alone can defer writing the response until Echo's outer error handler.
+Serve either returned handler. Sending `GET /checkout` to it writes HTTP 500 and keeps the buffered `loaded cart` log. The middleware records the request URL path, not the router's route pattern. Wrap the Echo router itself rather than registering Flightrec with `echo.WrapMiddleware`: when a handler returns an error, Echo's central error handler writes the response. The outer wrapper keeps the recording active until that status is written.
 
 <a id="keep-a-request-that-did-not-fail" name="keep-a-request-that-did-not-fail"></a>
 
