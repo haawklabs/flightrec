@@ -40,7 +40,7 @@ Services log everything in case it is needed later, and pay to ship and store it
 
 1. Middleware opens a scope for each request, keyed by its trace ID.
 2. Records below the pass level (Warn by default) are buffered in that scope. Warnings and errors are written immediately, as before.
-3. When the request ends, the scope is kept if it logged an error, returned a 5xx, panicked, ran longer than `SlowAfter`, or called `flightrec.Flush`.
+3. When the request ends, the scope is kept if it logged an error, returned a 5xx, panicked, ran longer than `SlowAfter`, called `flightrec.Flush`, or has a status that `FlushOnStatus` chooses.
 4. Otherwise the buffer is discarded and one summary line records the duration, status and how many records were dropped.
 
 A request that hangs never ends, so with `InFlightAfter` set, its records are written while it is still running ([details](docs/reference.md#requests-that-hang)).

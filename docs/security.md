@@ -20,6 +20,8 @@ With OpenTelemetry propagation, the span decides the trace ID either way; on a p
 
 A client can also make its own request slow (by sending the body slowly), which triggers `SlowAfter`: that request's buffer is written, bounded by `MaxPerScope`, and a notice is published within the notifier's rate limits. Set `SlowAfter` above the durations clients can reasonably cause, and watch `Stats().ScopesFlushed`.
 
+The same goes for `FlushOnStatus`: a client can request missing pages all day, so choose statuses by path or method rather than keeping every 404.
+
 ## Notifier channel
 
 A notice carries only a trace ID and a reason, but anyone who can publish on the channel can make every connected service flush or trigger its scopes for any trace ID, or flood the channel so real notices are dropped. Sign messages, and restrict who can publish:

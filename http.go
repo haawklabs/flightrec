@@ -71,8 +71,8 @@ func MarkerValue(reason string) (value string, ok bool) {
 // every incoming request.
 //
 // When the scope is triggered before the response headers are written, the
-// handler writes a status of 500 or above, or the request has already run for
-// SlowAfter, the response carries FlushHeader if Options.EnableFlushMarker is
+// handler writes a status of 500 or above or one that Options.FlushOnStatus
+// chooses, or the request has already run for SlowAfter, the response carries FlushHeader if Options.EnableFlushMarker is
 // set. A scope triggered after the
 // headers are written cannot add it, and a panic sends no response at all;
 // Stats.FlushMarkersMissed counts both.
@@ -89,8 +89,9 @@ func MarkerValue(reason string) (value string, ok bool) {
 // so logs and spans agree in either order; a header ID stays an alias for
 // cross-service flush.
 // Request headers are used only with Options.TrustRequestTraceIDs. The buffer
-// is flushed if an error log is recorded, the response status is 5xx, the
-// handler panics (except http.ErrAbortHandler), the duration exceeds SlowAfter,
+// is flushed if an error log is recorded, the response status is 5xx or chosen
+// by Options.FlushOnStatus, the handler panics (except http.ErrAbortHandler),
+// the duration exceeds SlowAfter,
 // or Flush(ctx, reason) is called explicitly.
 func HTTPMiddleware(rec *Recorder) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
@@ -109,7 +110,7 @@ func HTTPMiddleware(rec *Recorder) func(http.Handler) http.Handler {
 				TraceID: traceID,
 				Method:  r.Method,
 				Path:    r.URL.Path,
-			}, source)
+			}, source, true)
 			if _, ok := r.Header[FlushHeader]; ok {
 				// Clone so the caller's header map is left as received.
 				r = r.Clone(r.Context())
@@ -123,13 +124,15 @@ func HTTPMiddleware(rec *Recorder) func(http.Handler) http.Handler {
 						sc.End(ctx, sw.status)
 						panic(p)
 					}
+					// Deferred: an observer that panics must not leave the
+					// scope open.
+					defer sc.End(ctx, http.StatusInternalServerError)
 					sc.Trigger("panic")
 					sw.finishPanic()
-					sc.End(ctx, http.StatusInternalServerError)
 					panic(p)
 				}
+				defer func() { sc.End(ctx, sw.status) }()
 				sw.finish()
-				sc.End(ctx, sw.status)
 			}()
 
 			next.ServeHTTP(rw, r.WithContext(ctx))
@@ -163,8 +166,8 @@ type statusResponseWriter struct {
 }
 
 // beforeHeaders runs once, just before the final response headers are sent.
-// It triggers the scope for a 5xx status and sets FlushHeader when the scope
-// is triggered.
+// It triggers the scope for a 5xx status or one chosen by FlushOnStatus, and
+// sets FlushHeader when the scope is triggered.
 func (w *statusResponseWriter) beforeHeaders(code int) {
 	w.status = code
 	w.wroteHeader = true
@@ -173,6 +176,8 @@ func (w *statusResponseWriter) beforeHeaders(code int) {
 	}
 	if code >= 500 {
 		w.scope.Trigger(httpStatusReason(code))
+	} else {
+		w.scope.flushOnHTTPStatus(code)
 	}
 	w.scope.triggerIfSlow()
 	w.markerSent = w.scope.SendFlushMarker(func(value string) error {
@@ -190,7 +195,14 @@ func (w *statusResponseWriter) finish() {
 		return
 	}
 	if !w.wroteHeader {
+		returned := false
+		defer func() {
+			if !returned { // an observer panicked: no response is sent
+				w.countMissed()
+			}
+		}()
 		w.beforeHeaders(w.status)
+		returned = true
 		return
 	}
 	w.scope.triggerIfSlow()
@@ -216,6 +228,11 @@ func (w *statusResponseWriter) countMissed() {
 }
 
 func (w *statusResponseWriter) WriteHeader(code int) {
+	// net/http panics on these: no response is sent, so there is no status.
+	if code < 100 || code > 999 {
+		w.ResponseWriter.WriteHeader(code)
+		return
+	}
 	// Informational responses (1xx except 101 Switching Protocols) are sent
 	// ahead of the final response and do not fix its status or headers.
 	if code >= 100 && code < 200 && code != http.StatusSwitchingProtocols {
@@ -267,9 +284,29 @@ func (w *statusResponseWriter) hijack() (net.Conn, *bufio.ReadWriter, error) {
 
 func (w *statusResponseWriter) readFrom(r io.Reader) (int64, error) {
 	if !w.wroteHeader {
-		w.beforeHeaders(http.StatusOK)
+		if w.scope != nil && w.scope.state.opts.FlushOnStatus != nil {
+			// An empty source sends no headers, and the handler can still
+			// choose a status. The wrapped source rules out sendfile.
+			r = &firstReader{r: r, w: w}
+		} else {
+			w.beforeHeaders(http.StatusOK)
+		}
 	}
 	return w.ResponseWriter.(io.ReaderFrom).ReadFrom(r)
+}
+
+// firstReader reports an implicit 200 when its source first returns data.
+type firstReader struct {
+	r io.Reader
+	w *statusResponseWriter
+}
+
+func (f *firstReader) Read(p []byte) (int, error) {
+	n, err := f.r.Read(p)
+	if n > 0 && !f.w.wroteHeader {
+		f.w.beforeHeaders(http.StatusOK)
+	}
+	return n, err
 }
 
 type rwFlusher struct{ statusResponseWriter }

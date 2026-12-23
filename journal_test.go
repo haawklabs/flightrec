@@ -791,7 +791,7 @@ func TestRecoveryLabelsAdoptedAndExplicitScopes(t *testing.T) {
 	jctx, _ := StartScope(context.Background(), r, ScopeMeta{TraceID: "job-123"})
 	log.DebugContext(context.WithValue(jctx, spanKey{}, true), "job step")
 
-	hctx, hs := startScope(context.Background(), r, ScopeMeta{TraceID: "req-W"}, idHeader)
+	hctx, hs := startScope(context.Background(), r, ScopeMeta{TraceID: "req-W"}, idHeader, false)
 	hs.AdoptGeneratedTraceID(span.TraceIDHex())
 	log.DebugContext(hctx, "request step")
 	crash(t, r)

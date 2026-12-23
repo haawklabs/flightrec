@@ -4,6 +4,13 @@ All notable changes to `flightrec` are documented in this file. This project adh
 
 ## [Unreleased]
 
+### Added
+- Add `Options.FlushOnStatus` to keep debug records for selected HTTP responses below 500, such as unexpected 404s. The flush reason includes the status, such as `http_404`, and a `request completed` line shows the status, path and duration. Panics in the function are recovered and counted in `Stats.FlushOnStatusPanics`. Off by default.
+
+### Fixed
+- An invalid status code that makes the first `WriteHeader` call panic is reported as `panic`, not as a 5xx.
+- An observer that panics while `HTTPMiddleware` finishes a request no longer leaves the scope open.
+
 ### Documentation
 - Add a runnable `flightrec.LongRunning` example showing that a long-running scope ignores `SlowAfter`, with a matching request that flushes its debug records as `slow_request`.
 

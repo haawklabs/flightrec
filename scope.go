@@ -6,6 +6,7 @@ package flightrec
 import (
 	"context"
 	"log/slog"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -64,6 +65,10 @@ type Scope struct {
 	slowWanted     bool
 	longRunning    atomic.Bool // LongRunning: no SlowAfter, no InFlightAfter
 	inFlightExempt atomic.Bool // gRPC stream or hijacked connection
+	httpManaged    bool        // HTTPMiddleware applies FlushOnStatus, not End; never changes
+	statusChosen   bool        // FlushOnStatus chose this scope; guarded by mu
+	ending         bool        // reserved by claimStatus; guarded by mu
+	pendingEnd     func(int)   // an End that found the scope reserved; guarded by mu
 
 	// Doubly-linked list pointers guarded by state.listMu.
 	prev   *Scope
@@ -77,7 +82,7 @@ type Scope struct {
 //
 // The underlying ring buffer is allocated lazily on the first buffered record.
 func StartScope(ctx context.Context, rec *Recorder, meta ScopeMeta) (context.Context, *Scope) {
-	return startScope(ctx, rec, meta, idExplicit)
+	return startScope(ctx, rec, meta, idExplicit, false)
 }
 
 // traceIDSource records where a scope's trace ID came from.
@@ -92,7 +97,7 @@ const (
 // startScope is StartScope with the source of meta.TraceID. A generated or
 // header ID is replaced by the trace of an OpenTelemetry span that starts
 // later (Scope.AdoptGeneratedTraceID); a header ID is kept as an alias.
-func startScope(ctx context.Context, rec *Recorder, meta ScopeMeta, source traceIDSource) (context.Context, *Scope) {
+func startScope(ctx context.Context, rec *Recorder, meta ScopeMeta, source traceIDSource, httpManaged bool) (context.Context, *Scope) {
 	st := rec.state
 	var alias string
 	if meta.TraceID == "" {
@@ -114,6 +119,7 @@ func startScope(ctx context.Context, rec *Recorder, meta ScopeMeta, source trace
 		startTime:    st.now(),
 		idSource:     source,
 		aliasTraceID: alias,
+		httpManaged:  httpManaged,
 	}
 	st.activeScopes.Add(1)
 	st.scopesStarted.Add(1)
@@ -180,6 +186,10 @@ func (s *Scope) Trigger(reason string) {
 // trigger marks the scope as triggered and reports whether this call changed
 // an open, untriggered scope.
 func (s *Scope) trigger(reason string) bool {
+	return s.triggerAs(reason, false)
+}
+
+func (s *Scope) triggerAs(reason string, statusChosen bool) bool {
 	if reason == "" {
 		reason = "triggered"
 	}
@@ -189,6 +199,7 @@ func (s *Scope) trigger(reason string) bool {
 	if !s.triggered {
 		s.triggered = true
 		s.triggerReason = reason
+		s.statusChosen = statusChosen
 		tid = s.meta.TraceID
 		alias = s.aliasTraceID
 		notify = !s.closed
@@ -225,6 +236,76 @@ func (s *Scope) triggerIfSlow() {
 	if now := st.now(); now.Sub(s.startTime) >= st.opts.SlowAfter {
 		s.triggerSlow(false)
 	}
+}
+
+// claimStatus reserves the scope while FlushOnStatus runs. It reports false if
+// the scope has ended or is already reserved. An End in the meantime would drop
+// the buffer the function may keep, so it passes itself as end, and
+// flushOnHTTPStatus runs it with the chosen status, or 0 if none was chosen.
+func (s *Scope) claimStatus(end func(chosen int)) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return false
+	}
+	if s.ending {
+		if s.pendingEnd == nil {
+			s.pendingEnd = end
+		}
+		return false
+	}
+	s.ending = true
+	return true
+}
+
+// flushOnHTTPStatus applies FlushOnStatus to a response. HTTPMiddleware ends
+// the scope later, so the reservation is released.
+func (s *Scope) flushOnHTTPStatus(status int) {
+	if s.state == nil || s.state.opts.FlushOnStatus == nil || !s.claimStatus(nil) {
+		return
+	}
+	defer func() {
+		s.mu.Lock()
+		end, chosen := s.pendingEnd, 0
+		if s.statusChosen {
+			chosen = status
+		}
+		// A waiting End keeps the reservation until finish closes the scope, so
+		// that no later End can get ahead of it.
+		s.ending, s.pendingEnd = end != nil, nil
+		s.mu.Unlock()
+		if end != nil {
+			end(chosen)
+		}
+	}()
+	s.applyFlushOnStatus(status)
+}
+
+// applyFlushOnStatus triggers the scope if Options.FlushOnStatus chooses the
+// status. The caller holds the claimStatus reservation, but not s.mu, since
+// this runs user code.
+func (s *Scope) applyFlushOnStatus(status int) {
+	if status <= 0 || status >= 500 {
+		return
+	}
+	s.mu.Lock()
+	meta, triggered := s.meta, s.triggered
+	s.mu.Unlock()
+	if !triggered && s.state.flushOnStatus(meta, status) {
+		s.triggerAs("http_"+strconv.Itoa(status), true)
+	}
+}
+
+// flushOnStatus calls Options.FlushOnStatus. A panic there must not fail the
+// request or leak its scope, so it is counted and the status is not chosen.
+func (st *recorderState) flushOnStatus(meta ScopeMeta, status int) (flush bool) {
+	defer func() {
+		if p := recover(); p != nil {
+			st.flushOnStatusPanics.Add(1)
+			flush = false
+		}
+	}()
+	return st.opts.FlushOnStatus(meta, status)
 }
 
 // triggerSlow triggers the scope with slow_request if
@@ -276,6 +357,28 @@ func (s *Scope) End(ctx context.Context, statusCode int) {
 }
 
 func (s *Scope) endWithSummaryAttr(ctx context.Context, statusCode int, extraSummaryAttr slog.Attr) {
+	if s.state.opts.FlushOnStatus != nil {
+		if !s.claimStatus(func(chosen int) {
+			if chosen == 0 {
+				chosen = statusCode
+			}
+			s.finish(ctx, chosen, extraSummaryAttr)
+		}) {
+			return
+		}
+		if !s.httpManaged {
+			// Deferred: an observer that panics must not leave the scope open.
+			defer s.finish(ctx, statusCode, extraSummaryAttr)
+			s.applyFlushOnStatus(statusCode)
+			return
+		}
+	}
+	s.finish(ctx, statusCode, extraSummaryAttr)
+}
+
+// finish closes the scope and writes its records or its summary. Only the
+// first call has an effect.
+func (s *Scope) finish(ctx context.Context, statusCode int, extraSummaryAttr slog.Attr) {
 	st := s.state
 	if st.opts.InFlightAfter > 0 {
 		s.writeMu.Lock()
@@ -290,6 +393,7 @@ func (s *Scope) endWithSummaryAttr(ctx context.Context, statusCode int, extraSum
 		return
 	}
 	s.closed = true
+	s.ending, s.pendingEnd = false, nil
 	st.unlinkScope(s)
 
 	if statusCode >= 500 && !s.triggered {
@@ -329,7 +433,7 @@ func (s *Scope) endWithSummaryAttr(ctx context.Context, statusCode int, extraSum
 	reason := s.triggerReason
 	truncated := s.truncated
 	droppedInScope := s.droppedInScope
-	writtenInFlight := s.writtenInFlight
+	writeEnd := s.writtenInFlight || s.statusChosen
 	slowSkipped := s.slowWanted && !triggered && !s.longRunning.Load()
 	if slowSkipped {
 		st.slowFlushesSkipped.Add(1)
@@ -362,8 +466,9 @@ func (s *Scope) endWithSummaryAttr(ctx context.Context, statusCode int, extraSum
 	if triggered {
 		st.scopesFlushed.Add(1)
 		st.writeFlushed(ctx, entries, traceID, alias, reason, truncated, droppedInScope, false)
-		if writtenInFlight {
-			// Part of the request was written while it ran: say how it ended.
+		if writeEnd {
+			// Part of the request was written while it ran, or no error says
+			// what went wrong: say how it ended.
 			st.writeEnded(ctx, now, duration, s.meta, traceID, alias, reason, statusCode, extraSummaryAttr)
 		}
 		// After the records reached Next: a crash while writing them

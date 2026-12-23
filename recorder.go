@@ -62,6 +62,7 @@ type recorderState struct {
 	scopesWrittenInFlight     atomic.Uint64
 	inFlightWriteErrors       atomic.Uint64
 	slowFlushesSkipped        atomic.Uint64
+	flushOnStatusPanics       atomic.Uint64
 
 	slowMu     sync.Mutex // guards the MaxSlowFlushesPerSecond bucket; a leaf lock
 	slowTokens float64
@@ -336,6 +337,9 @@ type Stats struct {
 	// request refused once but kept later, for an error or by a later
 	// in-flight sweep, is not counted.
 	SlowFlushesSkipped uint64
+	// FlushOnStatusPanics counts panics in Options.FlushOnStatus. The request
+	// continues as if the function had returned false.
+	FlushOnStatusPanics uint64
 
 	// FlushMarkersSent counts responses that carried the Flightrec-Flush
 	// header because their scope was triggered before headers were written.
@@ -452,6 +456,7 @@ func (r *Recorder) Stats() Stats {
 		ScopesWrittenInFlight:     st.scopesWrittenInFlight.Load(),
 		InFlightWriteErrors:       st.inFlightWriteErrors.Load(),
 		SlowFlushesSkipped:        st.slowFlushesSkipped.Load(),
+		FlushOnStatusPanics:       st.flushOnStatusPanics.Load(),
 		FlushMarkersSent:          st.flushMarkersSent.Load(),
 		FlushMarkersMissed:        st.flushMarkersMissed.Load(),
 		DownstreamTriggers:        st.downstreamTriggers.Load(),

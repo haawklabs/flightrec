@@ -67,6 +67,27 @@ type Options struct {
 	// Flush and remote flushes are never capped. Zero means no cap.
 	MaxSlowFlushesPerSecond int
 
+	// FlushOnStatus chooses responses below 500 to keep, for services where a
+	// 404 or 409, say, can be their own fault. The flush reason is http_ and
+	// the status, such as http_404, and a "request completed" line follows the
+	// records with the status, path and duration. It can only add requests: a
+	// 5xx is kept without calling it.
+	//
+	// It is called at most once per scope, synchronously: by HTTPMiddleware
+	// just before the final response headers, an implicit 200 or a 101
+	// included, and for scopes started with StartScope by End, for statuses 1
+	// to 499. It is not called for a scope already triggered when checked, for
+	// gRPC, or when a handler panics or hijacks the connection before writing
+	// a status. A concurrent trigger can still win before or during the call;
+	// the first reason is kept. An End during the call takes effect after it.
+	// It must be fast and safe for concurrent use. A panic in it counts as
+	// false and in Stats.FlushOnStatusPanics.
+	//
+	// Clients can cause a 404 whenever they like, so match on meta.Path or
+	// meta.Method where you can. No cap applies: if the service itself breaks
+	// and every request matches, every request is written.
+	FlushOnStatus func(meta ScopeMeta, status int) bool
+
 	// MaxPerScope caps buffered bytes (including ring-buffer slot capacity)
 	// for a single request scope. Defaults to DefaultMaxPerScope (256 KB)
 	// when <= 0.

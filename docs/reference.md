@@ -11,6 +11,7 @@ Options, trace ID rules, log attributes, flush reasons and limits. The API itsel
 | `SlowAfter` | off | Requests that take this long or longer are kept |
 | `MaxSlowFlushesPerSecond` | no cap | At most this many requests per second are kept only for being slow (see below) |
 | `InFlightAfter` | off | Requests still running after this long have their records written without waiting for the end, so a hang is visible (see below) |
+| `FlushOnStatus` | off | Keeps requests when this function selects a response status below 500 (see below) |
 | `DisableHealthySummary` | `false` | Turns off the summary line for healthy requests |
 
 Set both levels explicitly, as in the quick start. Outside a scope, records are delegated to `Next.Enabled` and `Next.Handle` unchanged; inside a scope, flushed records bypass `Next`'s level so debug detail for failed requests is never lost (see [Level Filtering](https://pkg.go.dev/github.com/haawklabs/flightrec#hdr-Level_Filtering)).
@@ -26,6 +27,22 @@ gRPC streams and hijacked HTTP connections (websockets) are not swept, since sta
 When a dependency stalls, every request in flight turns slow at once, and each writes its whole buffer just as the service tries to recover. `MaxSlowFlushesPerSecond` caps how many requests per second are kept for `slow_request`, by `SlowAfter` or `InFlightAfter`. Requests over the cap are handled as healthy: their buffer is dropped (or retained, with `Retain`), their summary line carries `flightrec.flush_skipped: "slow_request"`, and `Stats.SlowFlushesSkipped` counts them when they end. A request refused when its response starts stays refused for that check and at its end. The in-flight sweep asks again on every sweep, whichever check refused the request, so a request still running past `InFlightAfter` after the burst is written then: a hang is what `InFlightAfter` is for. A request refused by the sweep is also asked again at its end. With the cap set, a request that has buffered nothing when its response starts is decided at its end, since it may log after the headers are sent; such a request sends no flush marker for slowness.
 
 The cap applies only to slowness. A request that logs an error, returns a 5xx or panics is kept as usual, even after its slow flush was refused, and so are `Flush(ctx, reason)` calls and flushes asked for by other services (`downstream:`, `remote:`). `otelflightrec`'s `slow_trace` is not capped.
+
+## Statuses that mean a fault
+
+A status below 500 counts as healthy, but a 404 on a page that should exist, or a 409 on a route that should accept the request, can be your fault rather than the client's. `FlushOnStatus` keeps those requests without a `Flush` call in each handler:
+
+```go
+FlushOnStatus: func(meta flightrec.ScopeMeta, status int) bool {
+	return status == http.StatusNotFound && strings.HasPrefix(meta.Path, "/products/")
+},
+```
+
+It can only add requests: a 5xx is kept without calling it, and it does not apply to gRPC. It is called at most once per scope, just before the final response headers, or at `End` for scopes started with `StartScope` (statuses 1 to 499). A request already kept when checked skips it, and so does a handler that panics or hijacks the connection before writing a status. Another trigger can still win before or during the call; the first reason is kept. It runs synchronously and concurrently with other requests, so keep it fast. While it is set, a file copied with `io.Copy` before any `WriteHeader` call is not sent with `sendfile`; `http.ServeContent` and `http.FileServer` are not affected. A panic in it counts as `false` and in `Stats.FlushOnStatusPanics`.
+
+Clients can cause a 404 whenever they like, so match the path or method rather than every 404: each match writes that request's buffer, up to `MaxPerScope`. No cap applies either. If the service itself breaks, say with an empty route table, every matching request is written in full. The function can return `false` once it has kept enough, but flightrec does not count or mark the requests it turns down.
+
+The records carry `http_404`, and a `request completed` line follows them with the status, path and duration, even if the request logged nothing. With `EnableFlushMarker`, the response says `explicit_flush`, a value older versions accept, so a calling service that uses `NewTransport` records `downstream:explicit_flush`.
 
 ## Limit memory
 
@@ -78,6 +95,7 @@ slog.Info("flightrec",
 | --- | --- |
 | A record at Error level or above was logged | `error_log` |
 | Response status 500 or above | `http_500`, `http_502`, `http_503`, `http_504`, `http_5xx` |
+| A status below 500 chosen by `FlushOnStatus` | `http_` and the status, such as `http_404` |
 | A gRPC server fault (`Unknown`, `DeadlineExceeded`, `Unimplemented`, `Internal`, `Unavailable`, `DataLoss`) or non-gRPC error (client codes like `NotFound`, `InvalidArgument`, `Canceled` do not flush; `DeadlineExceeded` does flush) | `grpc_error` |
 | The handler panicked, except `http.ErrAbortHandler` (the panic is re-raised after the flush) | `panic` |
 | The request took `SlowAfter` or longer, or was still running after `InFlightAfter` | `slow_request` |
