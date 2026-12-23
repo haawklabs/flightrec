@@ -4,6 +4,10 @@ All notable changes to `flightrec` are documented in this file. This project adh
 
 ## [Unreleased]
 
+## [v0.11.0] - 2026-12-23
+
+Modules released: core `v0.11.0`. `grpcflightrec`, `otelflightrec`, `notifier/redisnotifier` and `notifier/natsnotifier` are unchanged at `v0.5.1`, `v0.4.0`, `v0.5.0` and `v0.5.0` and work with core `v0.11.0`. `FlushOnStatus` is off by default.
+
 ### Added
 - Add `Options.FlushOnStatus` to keep debug records for selected HTTP responses below 500, such as unexpected 404s. The flush reason includes the status, such as `http_404`, and a `request completed` line shows the status, path and duration. Panics in the function are recovered and counted in `Stats.FlushOnStatusPanics`. Off by default.
 
