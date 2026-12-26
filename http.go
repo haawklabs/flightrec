@@ -124,9 +124,13 @@ func HTTPMiddleware(rec *Recorder) func(http.Handler) http.Handler {
 						sc.End(ctx, sw.status)
 						panic(p)
 					}
+					status := sw.status
+					if !sw.wroteHeader {
+						status = http.StatusInternalServerError
+					}
 					// Deferred: an observer that panics must not leave the
 					// scope open.
-					defer sc.End(ctx, http.StatusInternalServerError)
+					defer sc.End(ctx, status)
 					sc.Trigger("panic")
 					sw.finishPanic()
 					panic(p)
