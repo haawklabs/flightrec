@@ -26,7 +26,7 @@ check() {
   local name=$1 expected=$2 output actual
   shift 2
   jobs=$(printf '%s\n' "$@" | jq -sc 'map({status:"completed",run_attempt:1} + .)')
-  output=$(bash -c "$script")
+  output=$(bash -euo pipefail -c "$script")
   actual=$(grep -cx RETRY <<<"$output" || true)
   if [[ $actual != "$expected" ]]; then
     echo "$name: expected $expected retries, got $actual" >&2

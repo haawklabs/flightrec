@@ -53,11 +53,11 @@ jobs:
           step_log=$(mktemp)
           trap 'rm -f "$log" "$step_log"' EXIT
 
-          while read -r job conclusion; do
+          while IFS=$'\t' read -r job conclusion; do
             if [[ "$conclusion" == cancelled ]]; then
               # A queue delay notice can also accompany a manual cancellation.
               # Require an unassigned job and GitHub's terminal acquisition error.
-              if ! jq -e --argjson id "$job" 'any(.[]; .id == $id and .runner_id == 0 and .steps == [])' \
+              if ! jq -e --argjson id "$job" 'any(.[]; .id == $id and (.runner_id == null or .runner_id == 0) and .steps == [])' \
                   <<< "$jobs_json" >/dev/null ||
                 ! gh api "repos/$GH_REPO/check-runs/$job/annotations" | jq -e '
                   [.[] | select(.annotation_level == "failure") | .message] ==
