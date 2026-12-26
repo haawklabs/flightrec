@@ -1,8 +1,7 @@
 name: Rerun
 
-# Reruns a failed CI, PR or Security run once when every failed job failed
-# while downloading from the network. A job that failed for any other reason
-# is never rerun, so flaky tests stay visible.
+# Retry once only when every unsuccessful job hit a download error
+# or GitHub could not assign a hosted runner.
 
 on:
   workflow_run:
@@ -13,15 +12,16 @@ permissions: {}
 
 jobs:
   rerun:
-    name: rerun network failures
+    name: rerun infrastructure failures
     # A failed merge queue run has already left the queue, so a rerun cannot help.
     if: github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt == 1 && github.event.workflow_run.event != 'merge_group'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       actions: write
+      checks: read
     steps:
-      - name: Rerun failed jobs if every failure was a download error
+      - name: Check every unsuccessful job before retrying
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -35,12 +35,15 @@ jobs:
           pattern="${hosts}.*(${errors})"
 
           jobs_json=$(gh api --paginate --slurp "repos/$GH_REPO/actions/runs/$RUN_ID/jobs?filter=latest&per_page=100" | jq '[.[].jobs[]]')
-          aborted=$(printf '%s\n' "$jobs_json" | jq -r '.[] | select(.conclusion == "cancelled" or .conclusion == "timed_out") | .id')
-          if [ -n "$aborted" ]; then
-            echo "Run has cancelled or timed-out jobs; not rerunning."
+          # The event describes attempt 1, but a manual rerun may already be underway.
+          if ! jq -e 'all(.[]; .run_attempt == 1 and .status == "completed" and
+            (.conclusion == "success" or .conclusion == "skipped" or
+             .conclusion == "failure" or .conclusion == "cancelled"))' <<< "$jobs_json" >/dev/null; then
+            echo "Unexpected job state or a later attempt; not rerunning."
             exit 0
           fi
-          failed=$(printf '%s\n' "$jobs_json" | jq -r '.[] | select(.conclusion == "failure") | .id')
+          failed=$(jq -r '.[] | select(.conclusion == "failure" or .conclusion == "cancelled") |
+            [.id, .conclusion] | @tsv' <<< "$jobs_json")
           if [ -z "$failed" ]; then
             echo "No failed jobs; nothing to rerun."
             exit 0
@@ -50,7 +53,23 @@ jobs:
           step_log=$(mktemp)
           trap 'rm -f "$log" "$step_log"' EXIT
 
-          while IFS= read -r job; do
+          while read -r job conclusion; do
+            if [[ "$conclusion" == cancelled ]]; then
+              # A queue delay notice can also accompany a manual cancellation.
+              # Require an unassigned job and GitHub's terminal acquisition error.
+              if ! jq -e --argjson id "$job" 'any(.[]; .id == $id and .runner_id == 0 and .steps == [])' \
+                  <<< "$jobs_json" >/dev/null ||
+                ! gh api "repos/$GH_REPO/check-runs/$job/annotations" | jq -e '
+                  [.[] | select(.annotation_level == "failure") | .message] ==
+                  ["The job was not acquired by Runner of type hosted even after multiple attempts"]
+                ' >/dev/null; then
+                echo "Job $job: cancellation not confirmed as a hosted runner failure; not rerunning."
+                exit 0
+              fi
+              echo "Job $job: GitHub could not assign a hosted runner."
+              continue
+            fi
+
             windows=$(printf '%s\n' "$jobs_json" | jq -r --argjson id "$job" \
               '.[] | select(.id == $id) | .steps[] | select(.conclusion == "failure" and .started_at != null and .completed_at != null) | "\(.started_at[0:19]) \(.completed_at[0:19])"')
             if [ -z "$windows" ]; then
@@ -104,4 +123,4 @@ jobs:
           done <<< "$failed"
 
           gh run rerun "$RUN_ID" --failed
-          echo "::notice::Reran the failed jobs of run $RUN_ID after download errors."
+          echo "::notice::Reran the failed jobs of run $RUN_ID after infrastructure failures."
