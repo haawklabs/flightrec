@@ -754,6 +754,47 @@ func TestInFlightEndReportsOutcome(t *testing.T) {
 	}
 }
 
+func TestHTTPPanicAfterInFlightReportsResponseStatus(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		write func(http.ResponseWriter)
+		want  int
+	}{
+		{"explicit", func(w http.ResponseWriter) { w.WriteHeader(http.StatusNotFound) }, http.StatusNotFound},
+		{"implicit", func(w http.ResponseWriter) { _, _ = io.WriteString(w, "partial response") }, http.StatusOK},
+		{"unwritten", func(http.ResponseWriter) {}, http.StatusInternalServerError},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var out lineBuffer
+			rec := inFlightRecorder(&out, Options{})
+			log := slog.New(rec)
+			handler := HTTPMiddleware(rec)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				log.DebugContext(r.Context(), "detail")
+				tt.write(w)
+				rec.state.sweepInFlight()
+				panic("handler panic")
+			}))
+			var recovered any
+			func() {
+				defer func() { recovered = recover() }()
+				handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/panic", nil))
+			}()
+			if recovered != "handler panic" {
+				t.Errorf("recovered %v, want handler panic", recovered)
+			}
+			lines := out.lines(t)
+			if len(lines) != 3 {
+				t.Fatalf("want three log records, got %v", lines)
+			}
+			end := lines[2]
+			if end["msg"] != "request completed" || end["status"] != float64(tt.want) ||
+				end["flightrec.flush_reason"] != "slow_request" {
+				t.Errorf("closing line = %v, want status %d and original slow_request reason", end, tt.want)
+			}
+		})
+	}
+}
+
 // blockingHandler blocks every Handle until release is closed.
 type blockingHandler struct {
 	slog.Handler
