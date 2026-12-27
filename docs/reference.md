@@ -107,6 +107,23 @@ slog.Info("flightrec",
 )
 ```
 
+### Prometheus and Grafana
+
+Mount the [metrics example](../examples/prometheus/metrics.go) on a private
+mux outside the recorder middleware. Import it as
+`"github.com/haawklabs/flightrec/examples/prometheus"`.
+
+```go
+metricsMux.Handle("GET /metrics/flightrec", prometheus.Handler(rec))
+```
+
+Set the Prometheus scrape job's `metrics_path` to `/metrics/flightrec`.
+In Grafana, import [dashboard.json](../examples/prometheus/dashboard.json)
+and choose that Prometheus data source. The dashboard separates records
+lost to the per-scope and total caps from slow flushes skipped by policy.
+Healthy discards do not count as loss. No trace IDs or request paths become
+labels.
+
 ## What appears in your logs
 
 | Attribute | On | Meaning |
