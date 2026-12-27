@@ -1,0 +1,563 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Flightrec playground · What reaches your logs?</title>
+    <meta
+      name="description"
+      content="Simulate a failing Go checkout, inspect the debug history and estimate log volume against always-on slog debug logging."
+    />
+    <style>
+      :root {
+        --ink: #102f33;
+        --muted: #506567;
+        --green: #087764;
+        --coral: #b33a22;
+        --stroke: #c7d5ce;
+        --mint: #83f4cd;
+        --paper: #f6f6ef;
+        --mono: ui-monospace, Consolas, monospace;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        color: var(--ink);
+        background: var(--paper);
+        font:
+          16px/1.5 system-ui,
+          sans-serif;
+      }
+      main {
+        max-width: 1140px;
+        margin: auto;
+        padding: 0 4% 50px;
+      }
+      nav,
+      .flex,
+      .barlabel,
+      .controls label {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        flex-wrap: wrap;
+      }
+      nav {
+        padding: 20px 0;
+        border-bottom: 1px solid var(--stroke);
+      }
+      nav strong {
+        font-size: 24px;
+        letter-spacing: -1.3px;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      nav strong svg {
+        width: 40px;
+      }
+      a {
+        color: var(--green);
+        text-underline-offset: 4px;
+        font-weight: 650;
+      }
+      nav a {
+        font-size: 14px;
+        margin-left: 12px;
+      }
+      h1 {
+        font-size: clamp(36px, 5.6vw, 68px);
+        max-width: 920px;
+        line-height: 1.02;
+        letter-spacing: -0.06em;
+        margin: 16px 0;
+      }
+      h2 {
+        font-size: 26px;
+        line-height: 1.15;
+        letter-spacing: -1px;
+        margin: 10px 0 16px;
+      }
+      p {
+        margin: 8px 0;
+        color: var(--muted);
+      }
+      .over {
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+        font: 700 12px var(--mono);
+        color: var(--green);
+      }
+      header {
+        margin: 44px 0 30px;
+      }
+      header p {
+        max-width: 680px;
+        font-size: 18px;
+      }
+      .trace {
+        background: #0c242b;
+        color: #edf8f6;
+        border-radius: 18px;
+        padding: clamp(15px, 3vw, 32px);
+        box-shadow: 0 5px 10px #102f3311;
+      }
+      .trace h2 {
+        margin: 0;
+        font-size: 20px;
+      }
+      .trace p {
+        color: #b5cccf;
+      }
+      .trace .over {
+        color: var(--mint);
+      }
+      .switch {
+        display: flex;
+        gap: 6px;
+        flex-wrap: wrap;
+        margin: 20px 0;
+      }
+      button {
+        font: 600 14px system-ui;
+        cursor: pointer;
+        padding: 9px 13px;
+        border-radius: 8px;
+        border: 1px solid #4c6469;
+        background: transparent;
+        color: inherit;
+      }
+      button[aria-pressed="true"] {
+        background: var(--mint);
+        border-color: var(--mint);
+        color: #0c242b;
+      }
+      button:focus-visible,
+      input:focus-visible,
+      a:focus-visible {
+        outline: 3px solid #e57933;
+        outline-offset: 3px;
+      }
+      .streams {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 14px;
+      }
+      .stream {
+        border: 1px solid #365159;
+        border-radius: 10px;
+        overflow: hidden;
+        min-width: 0;
+      }
+      .stream h3 {
+        background: #19363e;
+        padding: 12px 14px;
+        font: 600 14px var(--mono);
+        margin: 0;
+        display: flex;
+        justify-content: space-between;
+      }
+      .stream span {
+        color: var(--mint);
+      }
+      .rows {
+        height: 205px;
+        overflow: auto;
+        padding: 10px 12px;
+        font: 13px/1.7 var(--mono);
+        scrollbar-color: #4f777d transparent;
+      }
+      .rows div {
+        display: flex;
+        gap: 8px;
+      }
+      .rows b {
+        font-weight: 500;
+        color: #9cb8c6;
+        min-width: 44px;
+      }
+      .rows .error {
+        color: #ff967f;
+      }
+      .rows .info {
+        color: var(--mint);
+      }
+      .trace #why {
+        font-size: 15px;
+        margin-top: 16px;
+        min-height: 45px;
+      }
+      .volume {
+        margin: 40px 0 25px;
+      }
+      .grid {
+        display: grid;
+        grid-template-columns: 1fr 1.6fr;
+        gap: clamp(20px, 4vw, 50px);
+        border-top: 1px solid var(--stroke);
+        padding-top: 24px;
+      }
+      .controls label {
+        font-size: 15px;
+        font-weight: 600;
+      }
+      .controls output {
+        font-family: var(--mono);
+        color: var(--green);
+      }
+      input[type="range"] {
+        accent-color: var(--green);
+        width: 100%;
+        margin: 10px 0 20px;
+      }
+      input[type="number"] {
+        font: 16px var(--mono);
+        padding: 6px 8px;
+        width: 105px;
+        border: 1px solid #8fa49d;
+        border-radius: 6px;
+        background: white;
+        color: var(--ink);
+      }
+      .barlabel {
+        font-size: 14px;
+        font-weight: 600;
+      }
+      .barlabel output {
+        font-family: var(--mono);
+      }
+      .track {
+        margin: 9px 0 15px;
+        height: 14px;
+        background: #e0e7e1;
+        border-radius: 3px;
+      }
+      .track div {
+        border-radius: 3px;
+        height: 100%;
+        background: var(--green);
+      }
+      #baseline {
+        background: #526979;
+      }
+      .figures {
+        display: flex;
+        justify-content: space-between;
+        gap: 18px;
+        flex-wrap: wrap;
+      }
+      .figures strong {
+        display: block;
+        font-size: clamp(22px, 3.5vw, 37px);
+        letter-spacing: -0.06em;
+      }
+      .figures small {
+        color: var(--muted);
+      }
+      details,
+      footer {
+        border-top: 1px solid var(--stroke);
+        padding: 18px 0;
+        font-size: 14px;
+      }
+      summary {
+        font-weight: bold;
+        cursor: pointer;
+      }
+      code {
+        display: block;
+        background: #e5ece6;
+        padding: 14px;
+        margin: 12px 0;
+        overflow-wrap: anywhere;
+        border-radius: 8px;
+        font: 14px/1.6 var(--mono);
+      }
+      .hint {
+        font-size: 14px;
+        margin-top: 20px;
+      }
+      @media (max-width: 720px) {
+        .grid,
+        .streams {
+          grid-template-columns: 1fr;
+        }
+        .rows {
+          height: 138px;
+          font-size: 12px;
+        }
+        .trace #why {
+          min-height: 0;
+        }
+        .switch {
+          margin: 14px 0;
+        }
+        button {
+          font-size: 13px;
+          padding: 8px 10px;
+        }
+        nav a {
+          margin: 0 5px;
+        }
+        header {
+          margin: 30px 0 22px;
+        }
+        header p {
+          font-size: 16px;
+        }
+        .figures {
+          gap: 10px;
+        }
+        .figures small {
+          font-size: 12px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <nav>
+        <strong>flightrec</strong>
+        <div>
+          <a href="https://docs.haawklabs.com/flightrec/quickstart/"
+            >Quickstart</a
+          >
+          <a href="https://github.com/haawklabs/flightrec">GitHub ↗</a>
+        </div>
+      </nav>
+      <header>
+        <div class="over">Go · slog playground</div>
+        <h1>What reaches your logs?</h1>
+        <p>
+          Run a simulated checkout. Both handlers see the same 20 debug calls.
+          Change the outcome to see what the next engineer can read.
+        </p>
+      </header>
+      <section class="trace" aria-label="Simulated log comparison">
+        <div class="flex">
+          <h2>POST /checkout</h2>
+          <span class="over">Simulated · trace-0100</span>
+        </div>
+        <div class="switch" aria-label="Request outcome" role="group">
+          <button data-case="ok" aria-pressed="true">200 OK</button>
+          <button data-case="bad" aria-pressed="false">502 Bad Gateway</button>
+          <button data-case="timeout" aria-pressed="false">Timeout</button>
+          <button data-case="panic" aria-pressed="false">Panic</button>
+        </div>
+        <div class="streams">
+          <div class="stream">
+            <h3>Plain slog · Debug <span id="na"></span></h3>
+            <div
+              class="rows"
+              tabindex="0"
+              role="region"
+              aria-label="Plain slog output"
+              id="plain"
+            ></div>
+          </div>
+          <div class="stream">
+            <h3>flightrec <span id="nb"></span></h3>
+            <div
+              class="rows"
+              tabindex="0"
+              role="region"
+              aria-label="Flightrec output"
+              id="recorded"
+            ></div>
+          </div>
+        </div>
+        <p id="why" aria-live="polite"></p>
+      </section>
+      <section class="volume">
+        <div class="over">Volume estimator</div>
+        <h2>How much would you send?</h2>
+        <div class="grid">
+          <div class="controls">
+            <label for="rate"
+              >Requests per second <output id="rps"></output></label
+            ><input type="range" min="1" max="10000" value="100" id="rate" />
+            <label for="failure"
+              >Failed requests <output id="pct"></output></label
+            ><input
+              type="range"
+              id="failure"
+              min="0"
+              max="100"
+              value="1"
+              step=".1"
+            />
+            <label for="price"
+              >Ingestion cost in USD / GB
+              <input
+                type="number"
+                min="0"
+                max="10000"
+                step=".01"
+                id="price"
+                value="0.50"
+            /></label>
+          </div>
+          <div>
+            <div class="barlabel">
+              Plain slog · Debug <output id="a"></output>
+            </div>
+            <div class="track"><div id="baseline"></div></div>
+            <div class="barlabel">flightrec <output id="b"></output></div>
+            <div class="track"><div id="filtered"></div></div>
+            <div class="figures" aria-live="polite">
+              <div><strong id="fewer"></strong><small>fewer lines</small></div>
+              <div>
+                <strong id="gb"></strong><small>GB avoided / day</small>
+              </div>
+              <div>
+                <strong id="cost"></strong><small>est. USD saved / day</small>
+              </div>
+            </div>
+          </div>
+        </div>
+        <p class="hint">
+          Independent of the request above. The estimate assumes one error per
+          failure and identical average line sizes. Edit the price to match your
+          provider.
+        </p>
+      </section>
+      <details>
+        <summary>Assumptions and limits</summary>
+        <p>
+          With failure fraction f, plain slog emits 20 + f lines per request.
+          Flightrec emits one summary on success and 21 lines on failure,
+          averaging 1 + 20f. We assume 185 bytes per line, 86,400 seconds per
+          day and decimal GB. Compression, indexing, sampling, minimum fees,
+          slow requests and buffer eviction are excluded. Trace fields can make
+          a flushed line larger. At 100% failure the line counts match and
+          flightrec may write more bytes. The example price is illustrative.
+        </p>
+        <p>
+          This page simulates output in your browser. It sends no logs and runs
+          no Go service. The timeout case assumes the handler returns 504 after
+          logging an error. A panic is rethrown by the middleware. Its recovery
+          and any stack trace belong to your application.
+        </p>
+      </details>
+      <footer>
+        <strong>Check the result with real Go code</strong
+        ><code
+          >go run github.com/haawklabs/flightrec/examples/demo@v0.11.0</code
+        >
+        <p>
+          Go 1.26+ · 1,000 requests · 1% failures ·
+          <a
+            href="https://github.com/haawklabs/flightrec/tree/v0.11.0/examples/demo"
+            >Read the demo</a
+          >
+        </p>
+      </footer>
+    </main>
+    <script>
+      const el = (id) => document.getElementById(id);
+      const steps = [
+        "read checkout",
+        "validate request",
+        "load session",
+        "fetch cart",
+        "look up prices",
+        "apply discount",
+        "check currency",
+        "check stock",
+        "reserve stock",
+        "select warehouse",
+        "quote shipping",
+        "calculate tax",
+        "build invoice",
+        "resolve payment method",
+        "load routing rules",
+        "select provider",
+        "prepare authorization",
+        "encode payload",
+        "open connection",
+        "send payment request",
+      ].map((s, i) => ["DEBUG", String(i + 1).padStart(2, "0") + " " + s]);
+      const outcomes = {
+        ok: [
+          null,
+          "A healthy checkout writes one summary. Its 20 buffered debug lines are discarded.",
+        ],
+        bad: [
+          "payment rejected · 502",
+          "The error passes through immediately. When the request ends, flightrec writes the 20 earlier steps in order with flush reason error_log.",
+        ],
+        timeout: [
+          "payment deadline exceeded · 504",
+          "The handler logs an error and returns 504. The first trigger wins, so the buffered records carry error_log.",
+        ],
+        panic: [
+          null,
+          "A panic triggers the buffer at exit. These 20 records carry the reason panic. The middleware rethrows the panic so the application can handle it.",
+        ],
+      };
+      function renderLog(id, counter, rows) {
+        const list = el(id);
+        list.replaceChildren();
+        for (const [level, message] of rows) {
+          const line = document.createElement("div"),
+            tag = document.createElement("b");
+          tag.textContent = level;
+          tag.className = level.toLowerCase();
+          line.append(tag, document.createTextNode(message));
+          list.append(line);
+        }
+        list.scrollTop = 0;
+        el(counter).textContent =
+          rows.length + (rows.length === 1 ? " line" : " lines");
+      }
+      function replay(key) {
+        const [message, why] = outcomes[key],
+          extra = message ? [["ERROR", message]] : [];
+        document
+          .querySelectorAll("[data-case]")
+          .forEach((b) =>
+            b.setAttribute("aria-pressed", String(b.dataset.case === key)),
+          );
+        renderLog("plain", "na", [...steps, ...extra]);
+        renderLog(
+          "recorded",
+          "nb",
+          key === "ok"
+            ? [["INFO", "request completed · 200 · 20 dropped"]]
+            : [...extra, ...steps],
+        );
+        el("why").textContent = why;
+      }
+      const fmt = (n) =>
+        n.toLocaleString("en-US", { maximumFractionDigits: 1 });
+      function estimate() {
+        const rate = +el("rate").value,
+          percent = +el("failure").value;
+        const plain = rate * (20 + percent / 100),
+          flight = rate * (1 + percent / 5);
+        const avoided = (Math.max(0, plain - flight) * 86400 * 185) / 1e9;
+        el("rps").textContent = fmt(rate);
+        el("pct").textContent = fmt(percent) + "%";
+        el("a").textContent = fmt(plain) + " lines/s";
+        el("b").textContent = fmt(flight) + " lines/s";
+        el("filtered").style.width = (100 * flight) / plain + "%";
+        el("fewer").textContent = fmt(100 * (1 - flight / plain)) + "%";
+        el("gb").textContent = fmt(avoided);
+        const price = el("price");
+        el("cost").textContent =
+          price.value !== "" && price.validity.valid
+            ? "$" + fmt(avoided * price.valueAsNumber)
+            : "—";
+      }
+      document
+        .querySelectorAll("button")
+        .forEach((b) => (b.onclick = () => replay(b.dataset.case)));
+      document.querySelectorAll("input").forEach((i) => (i.oninput = estimate));
+      replay("ok");
+      estimate();
+    </script>
+  </body>
+</html>
