@@ -214,6 +214,21 @@ func (r *Recorder) Enabled(ctx context.Context, level slog.Level) bool {
 	return r.next.Enabled(ctx, level)
 }
 
+// LogAttrs records typed attributes without collecting a caller PC. Use it
+// for hot paths that do not need slog.HandlerOptions.AddSource. Like
+// slog.Logger.LogAttrs, it checks the level and ignores handler errors.
+func (r *Recorder) LogAttrs(ctx context.Context, level slog.Level, msg string, attrs ...slog.Attr) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if !r.Enabled(ctx, level) {
+		return
+	}
+	rec := slog.NewRecord(r.state.now(), level, msg, 0)
+	rec.AddAttrs(attrs...)
+	_ = r.Handle(ctx, rec)
+}
+
 // Handle implements slog.Handler.
 func (r *Recorder) Handle(ctx context.Context, rec slog.Record) error {
 	st := r.state

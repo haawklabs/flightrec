@@ -4,6 +4,14 @@ All notable changes to `flightrec` are documented in this file. This project adh
 
 ## [Unreleased]
 
+### Added
+- Use `Recorder.LogAttrs` for typed attributes when caller source information is unnecessary.
+- The optional [async writer](docs/reference.md#slow-log-destinations) bounds pending writes and bytes. It drops new writes on overload and exposes loss counters.
+- Inspect a trace or replay its original JSON in timestamp order with [the Flightrec command](README.md#inspect-a-trace-locally).
+
+### Changed
+- Reduce contention and reuse common buffer sizes. New request buffers start smaller under memory pressure.
+
 ### Fixed
 - Respect `MaxPerScope` when a large record replaces many smaller records, including the memory used by empty buffer slots.
 

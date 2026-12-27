@@ -183,6 +183,27 @@ stop := rec.StartNotifier(ctx, notifier, flightrec.WithSigningKey(key))
 
 See [docs/cross-service.md](docs/cross-service.md) and [`examples/cross-service`](examples/cross-service).
 
+### Inspect a trace locally
+
+From a checkout, reconstruct one trace from newline-delimited `slog` JSON.
+The error may arrive first, so the command orders events by their original
+timestamps. It reads stdin and never contacts a service.
+
+```sh
+go install ./cmd/flightrec
+flightrec req-1042 < service.jsonl
+flightrec -replay req-1042 < service.jsonl > ordered.jsonl
+```
+
+Use the canonical `flightrec.trace_id`, not a `flightrec.request_id` alias.
+Duplicate trace IDs or timestamps within a record are rejected. Include the Go binary directory in `PATH` or
+use `go run ./cmd/flightrec` in place of `flightrec`. The default view shows
+elapsed time, level, message and flush reason. Replay writes the full JSON
+records with pauses capped at one second per gap. It does not resend requests.
+The input needs RFC3339 timestamps on matching records. Ties keep input order.
+Limits are 1 MiB per line and 10,000 events or 8 MiB per selected trace.
+Treat replay output as sensitive.
+
 ### Survive a hard kill
 
 <p align="center"><img src="docs/media/crash-recovery.svg" alt="Buffered records are copied to a memory-mapped journal; after kill -9 the next start recovers the in-flight requests" width="100%"></p>
