@@ -6,6 +6,7 @@ package otelflightrec_test
 import (
 	"context"
 	"runtime"
+	"strings"
 	"testing"
 	"unsafe"
 
@@ -13,6 +14,7 @@ import (
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/sdk/trace/tracetest"
 
+	"github.com/haawklabs/flightrec"
 	"github.com/haawklabs/flightrec/otelflightrec"
 )
 
@@ -81,5 +83,57 @@ func TestMaxBytesPerTraceDropsSpans(t *testing.T) {
 	st := sp.Stats()
 	if st.SpansDroppedPerTraceCap == 0 || len(exp.GetSpans()) >= 101 {
 		t.Errorf("exported %d spans with %d dropped; a 16 KiB limit must drop some of 100 children", len(exp.GetSpans()), st.SpansDroppedPerTraceCap)
+	}
+}
+
+func TestLargeSpanReplacesLastChild(t *testing.T) {
+	const limit = 1024
+	// Leave room for one span but not the initial 16-slot ring on either word size.
+	large := strings.Repeat("x", limit-64*int(unsafe.Sizeof(uintptr(0))))
+	for _, rootLast := range []bool{false, true} {
+		rec := flightrec.New(flightrec.Options{})
+		sp := otelflightrec.NewSpanProcessor(otelflightrec.SpanProcessorOptions{Recorder: rec, MaxBytesPerTrace: limit})
+		tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(sp))
+		t.Cleanup(func() { _ = tp.Shutdown(context.Background()) })
+		tr := tp.Tracer("test")
+		ctx, root := tr.Start(t.Context(), "root")
+		ctx, scope := flightrec.StartScope(ctx, rec, flightrec.ScopeMeta{})
+		_, first := tr.Start(ctx, "small")
+		first.End()
+		if rootLast {
+			root.SetName(large)
+			root.End()
+		} else {
+			_, child := tr.Start(ctx, large)
+			child.End()
+		}
+		st := sp.Stats()
+		if st.BufferedBytes > limit || st.BufferedBytes < int64(len(large)) || st.SpansDroppedPerTraceCap != 1 {
+			t.Errorf("rootLast=%t: %+v", rootLast, st)
+		}
+		if !rootLast {
+			root.End()
+		}
+		scope.End(ctx, 200)
+		if n := sp.Stats().BufferedBytes; n != 0 {
+			t.Errorf("still buffering %d bytes", n)
+		}
+	}
+}
+
+func TestOversizedRootCountedOnce(t *testing.T) {
+	exp := tracetest.NewInMemoryExporter()
+	sp := otelflightrec.NewSpanProcessor(otelflightrec.SpanProcessorOptions{Next: sdktrace.NewSimpleSpanProcessor(exp), MaxBytesPerTrace: 1024})
+	tp := sdktrace.NewTracerProvider(sdktrace.WithSpanProcessor(sp))
+	t.Cleanup(func() { _ = tp.Shutdown(context.Background()) })
+	tr := tp.Tracer("test")
+	ctx, root := tr.Start(t.Context(), strings.Repeat("x", 1024))
+	_, child := tr.Start(ctx, "child")
+	child.End()
+	sp.TriggerContext(ctx, "explicit")
+	root.End()
+	spans := exp.GetSpans()
+	if len(spans) != 1 || spanAttrMap(spans[0])["flightrec.dropped_spans"] != int64(1) {
+		t.Fatalf("expected one exported child reporting one dropped root, got %+v", spans)
 	}
 }

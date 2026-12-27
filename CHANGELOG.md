@@ -4,6 +4,9 @@ All notable changes to `flightrec` are documented in this file. This project adh
 
 ## [Unreleased]
 
+### Fixed
+- `otelflightrec` now releases empty ring slots when a large span would exceed `MaxBytesPerTrace` and counts an oversized root only once in `flightrec.dropped_spans`.
+
 ## [v0.12.0] - 2026-12-27
 
 This release updates the core module only. The gRPC, OpenTelemetry, Redis and NATS modules remain at `v0.5.1`, `v0.4.0`, `v0.5.0` and `v0.5.0`, respectively. Go 1.26 or later is required.
