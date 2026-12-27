@@ -31,11 +31,19 @@ go run github.com/haawklabs/flightrec/examples/demo@v0.11.0
 
 ## Install
 
-```bash
+Flightrec requires Go 1.26 or later. Run this in the directory containing your project's `go.mod` on macOS, Linux or Windows.
+
+```sh
 go get github.com/haawklabs/flightrec
 ```
 
-Requires Go 1.26 or later.
+**macOS with [Homebrew](https://formulae.brew.sh/formula/go)**
+
+If you don't have Go yet, install it before running `go get`.
+
+```sh
+brew install go
+```
 
 ## Quick start
 
@@ -272,9 +280,7 @@ See [CONTRIBUTING.md](.github/CONTRIBUTING.md). To report a vulnerability, follo
 
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-Apache-2.0. See [LICENSE](LICENSE).
-
-The Flightrec pilot is inspired by the [Go gopher](https://go.dev/blog/gopher) by Renee French ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)).
+[Apache-2.0](LICENSE) · [Artwork credits](docs/media/CREDITS.md)
 
 <p align="center">
   <a href="https://github.com/haawklabs">
