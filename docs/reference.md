@@ -74,6 +74,24 @@ slog.Info("flightrec",
 )
 ```
 
+If your service already serves `/debug/vars`, you can publish the whole snapshot with the standard library `expvar` package and no extra dependency:
+
+```go
+expvar.Publish("flightrec", expvar.Func(func() any { return rec.Stats() }))
+```
+
+Note that `time.Duration` fields in `Stats` (such as `RetainedOldestAge`) serialize as integer nanoseconds in JSON.
+
+Counters worth alerting on:
+
+- `RecordsDroppedPerScopeCap`: individual scopes are hitting `Options.MaxPerScope` and dropping their oldest buffered records (or single oversized records).
+- `RecordsDroppedTotalCap`: total buffered bytes hit `Options.MaxTotal` and records were dropped from the oldest active scopes.
+- `ScopesEvictedTotalCap`: active scopes lost their buffers to keep total memory within `Options.MaxTotal`.
+- `RetainedEvicted`: retained healthy scopes were dropped early to stay within `Options.MaxRetained` or the per-trace limit (including scopes larger than `MaxRetained`).
+- `JournalDropped`: journal writes were dropped because the journal queue filled up or hit a write error.
+- `SlowFlushesSkipped`: slow requests ended without being kept because `Options.MaxSlowFlushesPerSecond` refused their slow flush.
+- `InFlightWriteErrors`: the in-flight sweep failed to write records because `Next` returned an error or panicked (or an observer panicked during the sweep).
+
 ## What appears in your logs
 
 | Attribute | On | Meaning |
