@@ -70,13 +70,13 @@ func (s *Scope) bufferRecord(rec slog.Record, recorder *Recorder, payloadSize in
 		s.initRingLocked(payloadSize, maxPerScope)
 	} else if s.count == len(s.buf) {
 		if !s.tryGrowRingLocked(payloadSize, maxPerScope) {
-			_ = s.popOldestLocked()
+			s.popOldestLocked()
 			evictedCount++
 		}
 	}
 
 	for s.count > 0 && s.ringBytes+s.payloadBytes+payloadSize > maxPerScope {
-		_ = s.popOldestLocked()
+		s.popOldestLocked()
 		evictedCount++
 	}
 
@@ -147,11 +147,8 @@ func (s *Scope) tryGrowRingLocked(payloadSize, maxPerScope int64) bool {
 	}
 
 	nb := acquireRing(nextCap)
-	for i := 0; i < s.count; i++ {
-		idx := (s.head + i) % curCap
-		nb[i] = s.buf[idx]
-		s.buf[idx] = bufferedEntry{}
-	}
+	n := copy(nb, s.buf[s.head:])
+	copy(nb[n:], s.buf[:s.head])
 	releaseRingSlice(s.buf)
 	s.buf = nb
 	s.head = 0
@@ -161,30 +158,26 @@ func (s *Scope) tryGrowRingLocked(payloadSize, maxPerScope int64) bool {
 
 func releaseRingSlice(b []bufferedEntry) {
 	if pool := ringPool(len(b)); pool != nil {
+		clear(b)
 		pool.Put(&b)
 	}
 }
 
-func (s *Scope) popOldestLocked() bufferedEntry {
-	e := s.buf[s.head]
+func (s *Scope) popOldestLocked() {
+	size := s.buf[s.head].size
 	s.buf[s.head] = bufferedEntry{}
 	s.head = (s.head + 1) % len(s.buf)
 	s.count--
 	if s.count == 0 {
 		s.head = 0
 	}
-	s.payloadBytes -= e.size
+	s.payloadBytes -= size
 	s.bytes = s.ringBytes + s.payloadBytes
-	return e
 }
 
 func (s *Scope) clearAndReleasePoolLocked() (droppedCount int, freedBytes int64) {
 	droppedCount = s.count
 	freedBytes = s.bytes
-	for i := 0; i < s.count; i++ {
-		idx := (s.head + i) % len(s.buf)
-		s.buf[idx] = bufferedEntry{}
-	}
 	releaseRingSlice(s.buf)
 	s.buf = nil
 	s.head = 0
@@ -196,28 +189,12 @@ func (s *Scope) clearAndReleasePoolLocked() (droppedCount int, freedBytes int64)
 }
 
 func (s *Scope) drainAndReleasePoolLocked() ([]bufferedEntry, int64) {
-	freed := s.bytes
-	if s.count == 0 {
-		releaseRingSlice(s.buf)
-		s.buf = nil
-		s.head = 0
-		s.ringBytes = 0
-		s.payloadBytes = 0
-		s.bytes = 0
-		return nil, freed
+	var out []bufferedEntry
+	if s.count > 0 {
+		out = make([]bufferedEntry, s.count)
+		n := copy(out, s.buf[s.head:])
+		copy(out[n:], s.buf[:s.head])
 	}
-	out := make([]bufferedEntry, s.count)
-	for i := 0; i < s.count; i++ {
-		idx := (s.head + i) % len(s.buf)
-		out[i] = s.buf[idx]
-		s.buf[idx] = bufferedEntry{}
-	}
-	releaseRingSlice(s.buf)
-	s.buf = nil
-	s.head = 0
-	s.count = 0
-	s.ringBytes = 0
-	s.payloadBytes = 0
-	s.bytes = 0
+	_, freed := s.clearAndReleasePoolLocked()
 	return out, freed
 }
