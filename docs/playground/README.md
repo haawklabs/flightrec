@@ -7,7 +7,7 @@ The first panel simulates the order in which a checkout writes records. The seco
 Verify the behavior with Go 1.26 or later.
 
 ```sh
-go run github.com/haawklabs/flightrec/examples/demo@v0.11.0
+go run github.com/haawklabs/flightrec/examples/demo@v0.12.0
 ```
 
 The demo processes 1,000 requests and checks that an error and 20 ordered debug steps survive for a failed trace. It measures bytes directly.

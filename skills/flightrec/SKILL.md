@@ -5,7 +5,7 @@ description: Integrate or troubleshoot github.com/haawklabs/flightrec in a Go se
 
 # Flightrec
 
-Find where the service creates its handler, attaches request context and finishes requests. Inspect its pinned module version and Go version. Core v0.11.0 requires Go 1.26+. Preserve the existing sink, redaction, router and logging conventions. Use the project's dependency workflow. Add optional modules only where needed.
+Find where the service creates its handler, attaches request context and finishes requests. Inspect its pinned module version and Go version. Core v0.12.0 requires Go 1.26+. Preserve the existing sink, redaction, router and logging conventions. Use the project's dependency workflow. Add optional modules only where needed.
 
 ## Wire the recorder
 

@@ -6,7 +6,7 @@ import re
 import subprocess
 
 root = Path(__file__).resolve().parents[3]
-command = "go run github.com/haawklabs/flightrec/examples/demo@v0.11.0"
+command = "go run github.com/haawklabs/flightrec/examples/demo@v0.12.0"
 data = subprocess.check_output(command.split(), text=True, cwd=root)
 plain, kept = [int(x) for x in re.search(r"\((\d+) -> (\d+) lines\)", data).groups()]
 assert "Failed trace check:   PASS" in data and (plain, kept) == (20010, 1200)

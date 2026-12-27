@@ -1185,3 +1185,56 @@ func TestLargeRecordAfterSmallRecordsRespectsScopeCap(t *testing.T) {
 		})
 	}
 }
+
+func TestRingPressureAndRelink(t *testing.T) {
+	// A full initial ring leaves room for one small ring, but not another full ring.
+	r := New(Options{MaxTotal: int64(initialRingCapacity) * entrySlotSize * 4 / 3, Next: slog.DiscardHandler})
+	start := func() (context.Context, *Scope) {
+		ctx, s := StartScope(t.Context(), r, ScopeMeta{})
+		r.LogAttrs(ctx, slog.LevelDebug, "x")
+		return ctx, s
+	}
+	a, first := start()
+	b, second := start()
+	if len(first.buf) != initialRingCapacity || len(second.buf) != initialRingCapacity/4 || r.Stats().ScopesEvictedTotalCap != 0 {
+		t.Fatalf("slots %d/%d, stats %+v", len(first.buf), len(second.buf), r.Stats())
+	}
+	c, third := start()
+	if first.bytes != 0 || first.inList || !second.inList {
+		t.Fatal("oldest scope was not evicted")
+	}
+	second.End(b, 200)
+	third.End(c, 200)
+	r.LogAttrs(a, slog.LevelDebug, "again")
+	if !first.inList || first != r.state.oldest || len(first.buf) != initialRingCapacity {
+		t.Fatal("scope did not rejoin at normal capacity")
+	}
+	first.End(a, 200)
+	if st := r.Stats(); st.BufferedBytes != 0 || st.ActiveScopes != 0 || st.RecordsDroppedTotalCap != 1 || st.RecordsHealthyDropped != 3 {
+		t.Fatal(st)
+	}
+}
+
+func TestLogAttrsAndRingGrowth(t *testing.T) {
+	var out lineBuffer
+	r := New(Options{Next: slog.NewJSONHandler(&out, &slog.HandlerOptions{AddSource: true})})
+	r.LogAttrs(t.Context(), slog.LevelDebug, "disabled outside")
+	ctx, sc := StartScope(t.Context(), r, ScopeMeta{TraceID: "one"})
+	for i := range 80 {
+		r.LogAttrs(ctx, slog.LevelDebug, "detail", slog.Int("step", i))
+	}
+	r.LogAttrs(ctx, slog.LevelError, "failed")
+	sc.End(ctx, 200)
+	lines := out.lines(t)
+	if len(lines) != 81 || lines[0]["msg"] != "failed" {
+		t.Fatalf("got %d lines", len(lines))
+	}
+	for i, row := range lines[1:] {
+		if row["step"] != float64(i) || row["flightrec.trace_id"] != "one" || row["flightrec.flush_reason"] != "error_log" || row["source"] != nil {
+			t.Fatalf("step %d: %v", i, row)
+		}
+	}
+	if st := r.Stats(); st.BufferedBytes != 0 || st.RecordsFlushed != 80 || st.RecordsPassedThrough != 1 {
+		t.Fatal(st)
+	}
+}

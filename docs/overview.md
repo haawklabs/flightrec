@@ -7,7 +7,7 @@ flightrec is a handler for Go's `log/slog` that works like an aircraft flight re
 With Go 1.26 or later, compare 1,000 synthetic requests against always-on debug logging.
 
 ```sh
-go run github.com/haawklabs/flightrec/examples/demo@v0.11.0
+go run github.com/haawklabs/flightrec/examples/demo@v0.12.0
 ```
 
 Look for `Failed trace check:   PASS`. The demo checks a failed request's 20 debug steps and error. At 1% failures this workload emits 1,200 lines instead of 20,010. See [the benchmark method](benchmarks.md).
@@ -40,7 +40,7 @@ flightrec wraps the `slog.Handler` you already use, so existing log calls, forma
 {"level":"INFO","msg":"calling payment provider","flightrec.trace_id":"req-1042","flightrec.flush_reason":"error_log","provider":"stripe"}
 ```
 
-Against always-on debug logging, a healthy request costs about 32% less CPU and writes one line. See [benchmarks](benchmarks.md) for the method and the full numbers.
+Against always-on debug logging, a healthy request takes about 28% less time and writes one line. See [benchmarks](benchmarks.md) for the method and the full numbers.
 
 ## When to use it
 

@@ -18,7 +18,6 @@ const (
 	DefaultMaxRetained int64 = 16 << 20
 
 	initialRingCapacity = 24
-	maxPooledRingCap    = 512
 
 	entrySlotSize = int64(unsafe.Sizeof(bufferedEntry{}))
 )

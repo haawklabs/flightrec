@@ -20,7 +20,7 @@ Wrap your Go `log/slog` handler to buffer debug and info records per request. Wa
 With Go 1.26 or later, run a checkout simulation without cloning the repo or starting a server.
 
 ```sh
-go run github.com/haawklabs/flightrec/examples/demo@v0.11.0
+go run github.com/haawklabs/flightrec/examples/demo@v0.12.0
 ```
 
 **20,010 → 1,200 log lines** in the [bundled demo](examples/demo/main.go). That's 94% fewer lines than always-on Debug for 1,000 checkouts, 20 debug calls each and 10 failures. The demo verifies that a failed checkout kept all 20 steps in order and the error. Savings shrink as failures increase.
@@ -191,6 +191,27 @@ stop := rec.StartNotifier(ctx, notifier, flightrec.WithSigningKey(key))
 
 See [docs/cross-service.md](docs/cross-service.md) and [`examples/cross-service`](examples/cross-service).
 
+### Inspect a trace locally
+
+From a checkout, reconstruct one trace from newline-delimited `slog` JSON.
+The error may arrive first, so the command orders events by their original
+timestamps. It reads stdin and never contacts a service.
+
+```sh
+go install ./cmd/flightrec
+flightrec req-1042 < service.jsonl
+flightrec -replay req-1042 < service.jsonl > ordered.jsonl
+```
+
+Use the canonical `flightrec.trace_id`, not a `flightrec.request_id` alias.
+Duplicate trace IDs or timestamps within a record are rejected. Include the Go binary directory in `PATH` or
+use `go run ./cmd/flightrec` in place of `flightrec`. The default view shows
+elapsed time, level, message and flush reason. Replay writes the full JSON
+records with pauses capped at one second per gap. It does not resend requests.
+The input needs RFC3339 timestamps on matching records. Ties keep input order.
+Limits are 1 MiB per line and 10,000 events or 8 MiB per selected trace.
+Treat replay output as sensitive.
+
 ### Survive a hard kill
 
 <p align="center"><img src="docs/media/crash-recovery.svg" alt="Buffered records are copied to a memory-mapped journal; after kill -9 the next start recovers the in-flight requests" width="100%"></p>
@@ -210,11 +231,11 @@ Cost of one request that makes 20 log calls with 3 attributes each, on a GitHub 
 | Path | Time per log call | Allocations per request |
 | --- | ---: | ---: |
 | Plain slog, debug logging off | 7 ns | 0 |
-| **flightrec, healthy request (buffered, then discarded)** | **459 ns** | **4** |
-| Plain slog, debug logging on (JSON to `io.Discard`) | 675 ns | 0 |
-| flightrec, failed request (buffered, then written) | 1,195 ns | 4 |
+| **flightrec, healthy request (buffered, then discarded)** | **411 ns** | **4** |
+| Plain slog, debug logging on (JSON to `io.Discard`) | 571 ns | 0 |
+| flightrec, failed request (buffered, then written) | 1,072 ns | 4 |
 
-Against always-on debug logging, a healthy request costs about 32% less CPU in this benchmark and writes one line. The bundled demo writes 92.5% fewer bytes at a 1% failure rate. An [end-to-end test](docs/e2e-report.md) ran three services for 10 minutes at 300 req/s with flat memory. Details, methodology and the tracing numbers: [docs/benchmarks.md](docs/benchmarks.md).
+Against always-on debug logging, a healthy request takes about 28% less time in this benchmark and writes one line. The bundled demo writes 92.5% fewer bytes at a 1% failure rate. An [end-to-end test](docs/e2e-report.md) ran three services for 10 minutes at 300 req/s with flat memory. Details, methodology and the tracing numbers: [docs/benchmarks.md](docs/benchmarks.md).
 
 ## When to use it
 

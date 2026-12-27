@@ -5,7 +5,7 @@
 With Go 1.26 or later, compare 1,000 synthetic requests against always-on debug logging.
 
 ```sh
-go run github.com/haawklabs/flightrec/examples/demo@v0.11.0
+go run github.com/haawklabs/flightrec/examples/demo@v0.12.0
 ```
 
 Look for `Failed trace check:   PASS`. The demo checks a failed request's 20 debug steps and error. At 1% failures this workload emits 1,200 lines instead of 20,010. See [the benchmark method](benchmarks.md).
