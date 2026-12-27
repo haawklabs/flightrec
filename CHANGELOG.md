@@ -6,7 +6,7 @@ All notable changes to `flightrec` are documented in this file. This project adh
 
 ### Fixed
 - Respect `MaxPerScope` when a large record replaces many smaller records, including the memory used by empty buffer slots.
-- Keep the HTTP status already sent when an in-flight request panics, so its closing log reports the response status.
+- Keep the HTTP status already sent when an in-flight request panics. An empty response copy leaves the final status open.
 
 ## [v0.11.0] - 2026-12-23
 
