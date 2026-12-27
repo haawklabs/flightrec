@@ -15,3 +15,9 @@ node render.mjs ../walkthrough.svg video /tmp/walkthrough.webm 24 106
 ```
 
 The video is not committed, so it stays out of the module download: attach it to the latest GitHub release (`gh release upload <tag> /tmp/walkthrough.webm --clobber`) and update the link at the top of the README.
+
+## Short checkout replay
+
+Run `python3 docs/media/src/checkout.py` from the repository root. It checks the published Go demo before generating the terminal animation. The first two scenes abbreviate the three-step README checkout. The last scene shows the separate 20-step volume demo. The reduced-motion frame shows the totals.
+
+For the 16-second video, from this directory run `node render.mjs ../checkout.svg video /tmp/checkout.webm 12 16`.

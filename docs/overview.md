@@ -2,6 +2,16 @@
 
 flightrec is a handler for Go's `log/slog` that works like an aircraft flight recorder. It records every request's debug and info logs in memory and writes them out only when that request fails or runs slowly. A healthy request leaves one summary line.
 
+## Run a checkout
+
+With Go 1.26 or later, compare 1,000 synthetic requests against always-on debug logging.
+
+```sh
+go run github.com/haawklabs/flightrec/examples/demo@v0.11.0
+```
+
+Look for `Failed trace check:   PASS`. The demo checks a failed request's 20 debug steps and error. At 1% failures this workload emits 1,200 lines instead of 20,010. See [the benchmark method](benchmarks.md).
+
 ![A healthy request's debug lines are buffered and dropped, leaving one summary line; a failed request writes every buffered line in order](media/how-it-works.svg)
 
 ## The problem
