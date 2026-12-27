@@ -14,7 +14,7 @@ Options, trace ID rules, log attributes, flush reasons and limits. The API itsel
 | `FlushOnStatus` | off | Keeps requests when this function selects a response status below 500 (see below) |
 | `DisableHealthySummary` | `false` | Turns off the summary line for healthy requests |
 
-Set both levels explicitly, as in the quick start. Outside a scope, records are delegated to `Next.Enabled` and `Next.Handle` unchanged; inside a scope, flushed records bypass `Next`'s level so debug detail for failed requests is never lost (see [Level Filtering](https://pkg.go.dev/github.com/haawklabs/flightrec#hdr-Level_Filtering)).
+Both levels are optional. The [full quickstart](quickstart.md#add-it-to-a-service) shows how to set them explicitly. Outside a scope, records are delegated to `Next.Enabled` and `Next.Handle` unchanged; inside a scope, flushed records bypass `Next`'s level so debug detail for failed requests is never lost (see [Level Filtering](https://pkg.go.dev/github.com/haawklabs/flightrec#hdr-Level_Filtering)).
 
 For a hot path that does not need the caller file and line, use
 `rec.LogAttrs(ctx, slog.LevelDebug, "loaded cart", slog.Int("items", 3))`.
