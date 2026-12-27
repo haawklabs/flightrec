@@ -195,7 +195,8 @@ flightrec req-1042 < service.jsonl
 flightrec -replay req-1042 < service.jsonl > ordered.jsonl
 ```
 
-Use a trace ID from your logs. Include the Go binary directory in `PATH` or
+Use the canonical `flightrec.trace_id`, not a `flightrec.request_id` alias.
+Duplicate trace IDs or timestamps within a record are rejected. Include the Go binary directory in `PATH` or
 use `go run ./cmd/flightrec` in place of `flightrec`. The default view shows
 elapsed time, level, message and flush reason. Replay writes the full JSON
 records with pauses capped at one second per gap. It does not resend requests.

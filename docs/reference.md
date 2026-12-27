@@ -66,7 +66,7 @@ A failed request that lost every buffered record writes one `buffered records dr
 
 ## Slow log destinations
 
-If a slow writer stalls requests, put [async](../async/writer.go) under your
+If a slow writer stalls requests, put [`github.com/haawklabs/flightrec/async`](../async/writer.go) under your
 formatter. Only the destination write moves off the request path. Formatting
 and redaction still run synchronously. The default recorder is unchanged.
 

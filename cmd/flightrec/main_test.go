@@ -76,3 +76,17 @@ func TestInvalidInput(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestAmbiguousMetadata(t *testing.T) {
+	for _, key := range []string{"flightrec.trace_id", "time"} {
+		var logs, out bytes.Buffer
+		r := flightrec.New(flightrec.Options{Next: slog.NewJSONHandler(&logs, nil)})
+		ctx, s := flightrec.StartScope(t.Context(), r, flightrec.ScopeMeta{TraceID: "real"})
+		slog.New(r).ErrorContext(ctx, "failed", key, "other")
+		s.End(ctx, 500)
+		err := run(&logs, &out, "other", true, nil)
+		if err == nil || !strings.Contains(err.Error(), "duplicate "+key) || out.Len() != 0 {
+			t.Fatalf("key %q: got %v, output %q", key, err, out.String())
+		}
+	}
+}

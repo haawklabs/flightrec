@@ -38,6 +38,41 @@ type event struct {
 	raw string
 }
 
+// slog allows application attributes with the same names as metadata.
+// A map would silently let the last value change trace membership or order.
+func metadata(raw []byte) (id, stamp json.RawMessage, err error) {
+	d := json.NewDecoder(bytes.NewReader(raw))
+	if tok, err := d.Token(); err != nil || tok != json.Delim('{') {
+		return nil, nil, fmt.Errorf("expected a JSON object")
+	}
+	for d.More() {
+		key, err := d.Token()
+		if err != nil {
+			return nil, nil, err
+		}
+		var value json.RawMessage
+		if err := d.Decode(&value); err != nil {
+			return nil, nil, err
+		}
+		switch key {
+		case "flightrec.trace_id":
+			if id != nil {
+				return nil, nil, fmt.Errorf("duplicate flightrec.trace_id")
+			}
+			id = value
+		case "time":
+			if stamp != nil {
+				return nil, nil, fmt.Errorf("duplicate time")
+			}
+			stamp = value
+		}
+	}
+	if _, err := d.Token(); err != nil || len(bytes.TrimSpace(raw[d.InputOffset():])) != 0 {
+		return nil, nil, fmt.Errorf("expected a single JSON object")
+	}
+	return id, stamp, nil
+}
+
 func run(in io.Reader, out io.Writer, trace string, replay bool, wait func(time.Duration)) error {
 	// Error records often reach the sink before their buffered history.
 	// Hold only the selected trace, bounded even for very small records.
@@ -50,16 +85,16 @@ func run(in io.Reader, out io.Writer, trace string, replay bool, wait func(time.
 		if len(bytes.TrimSpace(raw)) == 0 {
 			continue
 		}
-		var fields map[string]json.RawMessage
-		if json.Unmarshal(raw, &fields) != nil || fields == nil {
-			return fmt.Errorf("line %d: expected a JSON object", line)
+		traceID, stamp, err := metadata(raw)
+		if err != nil {
+			return fmt.Errorf("line %d: %w", line, err)
 		}
 		var id string
-		if json.Unmarshal(fields["flightrec.trace_id"], &id) != nil || id != trace {
+		if json.Unmarshal(traceID, &id) != nil || id != trace {
 			continue
 		}
 		var at time.Time
-		if json.Unmarshal(fields["time"], &at) != nil || at.IsZero() {
+		if json.Unmarshal(stamp, &at) != nil || at.IsZero() {
 			return fmt.Errorf("line %d: expected RFC3339 time", line)
 		}
 		remaining -= len(raw)
