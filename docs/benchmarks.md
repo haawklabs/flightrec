@@ -65,7 +65,7 @@ These are the paced runs with a fast sink and one error log on each failure. Eac
 | 10% | 40 | 8,040 | 1,200 | 838,585 | 202,233 |
 | 100% | 400 | 8,400 | 8,400 | 869,450 | 1,389,973 |
 
-**The sink can dominate latency.** In the simultaneous burst with a slow sink and failures triggered by status alone, flightrec's p99 rose from 396 ms at 1% failures to 8.77 s at 100%. Always-on debug logging took 8.35 s and 8.31 s respectively. Plain Info emitted nothing in that scenario, including for 502s. No capacity drops occurred in these runs. Provision for peak output and test your own sink. The slow-request rate limit does not cap error or 5xx flushes.
+**The sink can dominate latency.** In the simultaneous burst with a slow sink and failures triggered by status alone, flightrec's p99 rose from 396 ms at 1% failures to 8.77 s at 100%. Always-on debug logging took 8.40 s and 8.31 s respectively. Plain Info emitted nothing in that scenario, including for 502s. No capacity drops occurred in these runs. Provision for peak output and test your own sink. The slow-request rate limit does not cap error or 5xx flushes.
 
 ### Reproduce the measurements
 
