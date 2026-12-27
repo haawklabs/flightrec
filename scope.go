@@ -705,6 +705,13 @@ func (s *Scope) bufferRecord(rec slog.Record, recorder *Recorder, payloadSize in
 		evictedCount++
 	}
 
+	// Eviction frees payloads, but the empty ring can still be too large.
+	// The one-slot check above guarantees the new record fits a smaller ring.
+	if s.count == 0 && s.ringBytes+payloadSize > maxPerScope {
+		releaseRingSlice(s.buf)
+		s.initRingLocked(payloadSize, maxPerScope)
+	}
+
 	if evictedCount > 0 {
 		s.truncated = true
 		s.droppedInScope += evictedCount
