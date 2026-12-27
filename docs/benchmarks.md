@@ -51,3 +51,33 @@ A trace of one root span and ten child spans, through `BatchSpanProcessor` and t
 A healthy trace uses 56% less CPU than exporting it and sends 94% fewer bytes; a failed trace uses 26% more, since its spans are buffered before they are exported and carry the flush attributes. With a share `f` of traces failing, the default policy costs about `35 + 65f` µs against 79.5 µs, so it saves CPU while fewer than about two thirds of traces fail. The baseline exports every span; against head sampling, which drops whole traces at random, the saving is smaller, but sampling also drops the traces that fail.
 
 Against a no-op exporter, which measures the processor alone, flightrec adds 3 to 4 µs per trace ([run](https://github.com/haawklabs/flightrec/actions/runs/43732004424): 6.2 µs plain, 9.5 µs healthy, 10.4 µs failed); that work pays for itself only when export is real. Reproduce with `cd benchmarks/otelexport && go test -bench=. -benchmem -run='^$'`.
+
+## What happens during an outage?
+
+At a 1% error rate, flightrec wrote 480 lines for 400 requests. At 100% it wrote the same 8,400 lines as always-on debug logging and **more bytes**. The extra trace IDs and flush reasons matter when the messages themselves are short.
+
+These are the paced runs with a fast sink and one error log on each failure. Each request makes 20 debug calls. Plain slog at Info keeps only the errors.
+
+| Failures | Info lines | Debug lines | flightrec lines | Debug bytes | flightrec bytes |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 0% | 0 | 8,000 | 400 | 835,070 | 70,245 |
+| 1% | 4 | 8,004 | 480 | 835,407 | 83,449 |
+| 10% | 40 | 8,040 | 1,200 | 838,585 | 202,233 |
+| 100% | 400 | 8,400 | 8,400 | 869,450 | 1,389,973 |
+
+**The sink can dominate latency.** In the simultaneous burst with a slow sink and failures triggered by status alone, flightrec's p99 rose from 396 ms at 1% failures to 8.77 s at 100%. Always-on debug logging took 8.35 s and 8.31 s respectively. Plain Info emitted nothing in that scenario, including for 502s. No capacity drops occurred in these runs. Provision for peak output and test your own sink. The slow-request rate limit does not cap error or 5xx flushes.
+
+### Reproduce the measurements
+
+On Linux, from the repository root, run the [outage driver](../benchmarks/outage/main_linux.go). Allow several minutes for the deliberately slow cases.
+
+```bash
+GOMAXPROCS=4 go run ./benchmarks/outage > /tmp/flightrec-outage.csv
+```
+
+[All 96 measurements](../benchmarks/outage/results.csv) were taken once per configuration on Linux/amd64, Intel Xeon 2.80 GHz, Go 1.27.4, four Go processors, driver commit `ec8e9cb` on core `00b6d43`. This is a synthetic comparison of logging paths, with no HTTP server or external log service. It is not a production latency forecast.
+
+- Each run starts 400 goroutines at a barrier. Paced arrivals are scheduled at 400/s for one second. Burst arrivals share one start time. Failure positions are deterministic. Failures either end the scope with status 502 or log an error and end with status 200.
+- Each mode uses a JSON handler and a counting writer. The slow writer requests a 100 µs sleep on every serialized write. Actual sleeps can be much longer due to scheduling. Plain slog receives the same debug and error calls without scope metadata.
+- Latency runs from scheduled arrival through completion, including scheduling delay, sink contention and the flightrec stats sample. Throughput includes draining the backlog. CPU is process user plus system time. Allocation counts are process deltas after preparing workers, including sampling overhead.
+- Heap is sampled every 2 ms and at the boundaries. Active buffer bytes are sampled before each scope ends. Both are observed maxima and can miss short peaks. Healthy discards, capacity drops and skipped slow flushes have separate columns. No slow threshold is configured.
