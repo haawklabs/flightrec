@@ -1,12 +1,12 @@
 name: Benchmarks
 
-# Compares a module's benchmarks (the core module by default) between two
-# refs with benchstat.
-# Runs on every push to main (against the previous commit) and on demand.
-# Results go to the job summary and an artifact; the job never fails on a
-# slowdown, because shared runners are too noisy to gate on.
+# Full comparisons on main and on demand. PRs use a short core subset.
+# Timing regressions warn. Stable core allocation regressions fail the job.
 
 on:
+  pull_request:
+    branches: [main]
+    paths: ['*.go', 'go.mod', 'internal/**', '.github/workflows/benchmarks.yml', '.github/scripts/benchcheck.py']
   push:
     branches: [main]
     paths: ['**.go', 'go.mod']
@@ -39,7 +39,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
-      RUNS: 10
+      RUNS: ${{ github.event_name == 'pull_request' && '6' || '10' }}
     defaults:
       run:
         shell: bash
@@ -58,7 +58,7 @@ jobs:
         env:
           BASE: ${{ inputs.base }}
           HEAD: ${{ inputs.head }}
-          BEFORE: ${{ github.event.before }}
+          BEFORE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
           set -euo pipefail
           if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
@@ -105,9 +105,15 @@ jobs:
               exit 1
             fi
           done
+          args=(-test.bench .)
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            args=(-test.bench '^(BenchmarkFlightRec_(BufferedAndDropped|TriggeredAndFlushed)|BenchmarkParallelBuffered|BenchmarkRecorderLogAttrs)$' -test.benchtime 250ms)
+          fi
           for ((i = 1; i <= RUNS; i++)); do
-            for side in base head; do
-              (cd "/tmp/$side/$MODULE" && "/tmp/$side.test" -test.run '^$' -test.bench . -test.benchmem -test.count 1) >> "$side.txt"
+            sides=(base head)
+            if (( i % 2 == 0 )); then sides=(head base); fi
+            for side in "${sides[@]}"; do
+              (cd "/tmp/$side/$MODULE" && "/tmp/$side.test" -test.run '^$' "${args[@]}" -test.benchmem -test.count 1) >> "$side.txt"
             done
           done
       - name: Compare
@@ -126,8 +132,11 @@ jobs:
             benchstat base=base.txt head=head.txt
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Check regressions
+        if: steps.refs.outputs.skip != 'true' && github.event_name != 'workflow_dispatch'
+        run: benchstat -format csv base.txt head.txt | python3 .github/scripts/benchcheck.py
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: steps.refs.outputs.skip != 'true'
+        if: always() && steps.refs.outputs.skip == 'false' && hashFiles('base.txt', 'head.txt') != ''
         with:
           name: benchmarks
           path: |

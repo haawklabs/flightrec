@@ -37,6 +37,19 @@ The [end-to-end test of v0.4.0](e2e-report.md) ran three services for 10 minutes
 
 The demo is synthetic: every record is at Debug level, so the reduction (94% of lines, 92.5% of bytes) follows from the 1% failure rate. All 10 failed requests keep their 20 records in order.
 
+## Regression checks
+
+[Benchmarks](../.github/workflows/benchmarks.yml) compares the core paths on
+pull requests against the base commit, using six samples per build and
+reversing the order on each pair. On pushes to main it runs the full suite
+ten times. See the job summary for benchstat and the artifact for raw samples.
+
+A statistically significant increase above 15% in time, allocated bytes or
+allocations produces a warning. One or more extra allocations per operation
+in the serial buffered or triggered request benchmark fails the comparison
+when significant. This is a signal to investigate, not a latency guarantee.
+Manual comparisons of arbitrary versions remain informational.
+
 ## Tracing with otelflightrec
 
 A trace of one root span and ten child spans, through `BatchSpanProcessor` and the OTLP/HTTP exporter (protobuf, no compression) to a local server. Measured by the Benchmarks workflow on a GitHub Actions runner ([run](https://github.com/haawklabs/flightrec/actions/runs/43732735249): AMD EPYC 7763, 4 vCPU, Go 1.27.4), 10 runs, benchstat medians. CPU is the process's CPU time per trace across all threads, export included; wall time is lower because the exporter runs on other cores:
