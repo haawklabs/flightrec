@@ -1,0 +1,22 @@
+# flightrec
+
+> A Go log/slog handler that buffers request logs, writes warnings and errors immediately, and keeps debug history for failures. Set `SlowAfter` to capture slow requests too. Healthy requests normally produce one summary. The core uses the standard library.
+
+Go 1.26+. Try `go run github.com/haawklabs/flightrec/examples/demo@v0.11.0`. The demo checks one failed trace and compares 1,000 checkouts against always-on Debug. Results depend on workload and failure rate.
+
+## First use
+
+- [Integration skill](https://github.com/haawklabs/flightrec/blob/main/skills/flightrec/SKILL.md): wiring, diagnostics and verification
+- [Quickstart](https://docs.haawklabs.com/flightrec/quickstart/): use the same recorder for the logger and middleware, pass the derived context to every log call
+- [API](https://pkg.go.dev/github.com/haawklabs/flightrec): Recorder, Options, HTTPMiddleware, StartScope, Flush, LongRunning and Stats
+- [Reference](https://github.com/haawklabs/flightrec/blob/main/docs/reference.md): triggers, output fields, memory limits and in-flight behavior
+- [Security](https://github.com/haawklabs/flightrec/blob/main/docs/security.md): sensitive attributes, trusted traces and notifier authentication
+- [Troubleshooting](https://github.com/haawklabs/flightrec/blob/main/docs/troubleshooting.md): lost records, timing and handler behavior
+
+## Optional integrations
+
+- [gRPC](https://github.com/haawklabs/flightrec/tree/main/grpcflightrec): interceptors
+- [OpenTelemetry](https://github.com/haawklabs/flightrec/tree/main/otelflightrec): linked logs and spans
+- [Across services](https://github.com/haawklabs/flightrec/blob/main/docs/cross-service.md): late failures and retention
+- [Crash recovery](https://github.com/haawklabs/flightrec/blob/main/docs/crash-recovery.md): journal lifecycle
+- [Benchmarks](https://github.com/haawklabs/flightrec/blob/main/docs/benchmarks.md): workloads and tradeoffs

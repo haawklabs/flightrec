@@ -1,6 +1,8 @@
 # Diagram and walkthrough sources
 
-The SVGs in `docs/media` are generated; edit these files, not the SVGs.
+The diagrams and animations in `docs/media` are generated. Edit their sources here.
+
+The Flightrec logos are standalone SVGs. [Light](../flightrec.svg) and [dark](../flightrec-dark.svg) use the same pilot with different lettering colors. The [offline playground](../../playground/index.html) embeds the first SVG group so it works as a single file. Keep that group in sync when editing the pilot.
 
 - `kit.py`: shared style (dark grid, panels, pills, icons, flowing arrows). Animations are CSS only, so they play inside an `<img>` on GitHub.
 - `diagrams.py`: the four architecture diagrams.
@@ -15,3 +17,9 @@ node render.mjs ../walkthrough.svg video /tmp/walkthrough.webm 24 106
 ```
 
 The video is not committed, so it stays out of the module download: attach it to the latest GitHub release (`gh release upload <tag> /tmp/walkthrough.webm --clobber`) and update the link at the top of the README.
+
+## Short checkout replay
+
+Run `python3 docs/media/src/checkout.py` from the repository root. It checks the published Go demo before generating the terminal animation. The first two scenes abbreviate the three-step README checkout. The last scene shows the separate 20-step volume demo. The reduced-motion frame shows the totals.
+
+For the 16-second video, from this directory run `node render.mjs ../checkout.svg video /tmp/checkout.webm 12 16`.

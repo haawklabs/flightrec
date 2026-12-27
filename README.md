@@ -1,51 +1,33 @@
-# flightrec
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/media/flightrec-dark.svg">
+    <img src="docs/media/flightrec.svg" alt="flightrec" width="156">
+  </picture>
+</h1>
 
-**Debug logs for the requests that fail. One line for the ones that don't.**
-
-[![CI](https://github.com/haawklabs/flightrec/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/haawklabs/flightrec/actions/workflows/ci.yml)
-[![Go Reference](https://pkg.go.dev/badge/github.com/haawklabs/flightrec.svg)](https://pkg.go.dev/github.com/haawklabs/flightrec)
-[![Release](https://img.shields.io/github/v/release/haawklabs/flightrec?sort=semver)](https://github.com/haawklabs/flightrec/releases)
-[![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
-[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/haawklabs/flightrec/badge)](https://scorecard.dev/viewer/?uri=github.com/haawklabs/flightrec)
-[![OpenSSF Best Practices](https://www.bestpractices.dev/projects/18010/badge)](https://www.bestpractices.dev/projects/18010)
+<p align="center"><strong>Debug logs for the requests that fail. One line for the ones that don't.</strong></p>
 
 <p align="center">
-  <img src="docs/media/walkthrough.svg" alt="flightrec walkthrough: the problem, how per-request buffering works, cross-service flush, crash recovery and OpenTelemetry spans" width="100%">
-  <br>
-  <sub>A 106-second walkthrough that loops. Also available as a <a href="https://github.com/haawklabs/flightrec/releases/download/v0.5.0/walkthrough.webm">video file</a>; generated from <a href="docs/media/src">docs/media/src</a>.</sub>
+  <a href="https://github.com/haawklabs/flightrec/actions/workflows/ci.yml"><img src="https://github.com/haawklabs/flightrec/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="https://pkg.go.dev/github.com/haawklabs/flightrec"><img src="https://pkg.go.dev/badge/github.com/haawklabs/flightrec.svg" alt="Go Reference"></a>
+  <a href="https://github.com/haawklabs/flightrec/releases"><img src="https://img.shields.io/github/v/release/haawklabs/flightrec" alt="Release"></a>
 </p>
 
-flightrec is a handler for Go's `log/slog` that works like an aircraft flight recorder. It records every request's debug and info logs in memory and writes them out only when that request fails or runs slowly. A healthy request leaves one summary line.
+Wrap your Go `log/slog` handler to buffer debug and info records per request. Warnings and errors go straight to your sink. A failed request also writes its buffered history. Set `SlowAfter` to capture slow requests too. The core uses only the standard library.
 
-```jsonc
-// POST /checkout -> 200. Three records were buffered, then discarded.
-{"level":"INFO","msg":"request completed","flightrec.trace_id":"req-1041","duration":37660,"flightrec.dropped_records":3,"status":200,"method":"POST","path":"/checkout"}
+## Try it in one command
 
-// POST /checkout -> 502. The error is written at once, followed by everything that led up to it.
-{"level":"ERROR","msg":"payment provider timed out","flightrec.trace_id":"req-1042","attempt":3}
-{"level":"DEBUG","msg":"loaded cart","flightrec.trace_id":"req-1042","flightrec.flush_reason":"error_log","items":3}
-{"level":"DEBUG","msg":"reserved inventory","flightrec.trace_id":"req-1042","flightrec.flush_reason":"error_log","warehouse":"eu-central-1"}
-{"level":"INFO","msg":"calling payment provider","flightrec.trace_id":"req-1042","flightrec.flush_reason":"error_log","provider":"stripe"}
+With Go 1.26 or later, run a checkout simulation without cloning the repo or starting a server.
+
+```sh
+go run github.com/haawklabs/flightrec/examples/demo@v0.11.0
 ```
 
-Real output from the same handler code, with the `time` field removed. Every record keeps its original timestamp.
+**20,010 → 1,200 log lines** in the [bundled demo](examples/demo/main.go). That's 94% fewer lines than always-on Debug for 1,000 checkouts, 20 debug calls each and 10 failures. The demo verifies that a failed checkout kept all 20 steps in order and the error. Savings shrink as failures increase.
 
-## The problem
+![A healthy checkout writes one summary. A failed checkout writes its error and the preceding steps. The volume demo compares 20,010 lines with 1,200.](docs/media/checkout.svg)
 
-Services log everything in case it is needed later, and pay to ship and store it although almost none of it is read. Turning debug logging off saves the money until a request fails, and then the detail that explains the failure was never written. flightrec removes the choice: healthy requests cost one line, failed requests come with their full history.
-
-## How it works
-
-<p align="center"><img src="docs/media/how-it-works.svg" alt="A healthy request's debug lines are buffered and dropped, leaving one summary line; a failed request writes every buffered line in order" width="100%"></p>
-
-1. Middleware opens a scope for each request, keyed by its trace ID.
-2. Records below the pass level (Warn by default) are buffered in that scope. Warnings and errors are written immediately, as before.
-3. When the request ends, the scope is kept if it logged an error, returned a 5xx, panicked, ran longer than `SlowAfter`, called `flightrec.Flush`, or has a status that `FlushOnStatus` chooses.
-4. Otherwise the buffer is discarded and one summary line records the duration, status and how many records were dropped.
-
-A request that hangs never ends, so with `InFlightAfter` set, its records are written while it is still running ([details](docs/reference.md#requests-that-hang)).
-
-flightrec wraps the `slog.Handler` you already use, so existing log calls, formats and backends stay as they are, and the core module has no dependencies. Memory is bounded per request and for the whole process, with a counter for every drop; see [docs/reference.md](docs/reference.md) for options and limits.
+[Try the offline playground](docs/playground/) · [Read the quickstart](docs/quickstart.md) · [See the measurements](docs/benchmarks.md) · [Ask a question](https://github.com/orgs/haawklabs/discussions)
 
 ## Install
 
@@ -80,21 +62,68 @@ func main() {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/checkout", func(w http.ResponseWriter, r *http.Request) {
-		slog.DebugContext(r.Context(), "loaded cart", "items", 3)
+		ctx := r.Context()
+		slog.DebugContext(ctx, "loaded cart", "items", 3)
+		slog.DebugContext(ctx, "reserved inventory", "warehouse", "eu-central-1")
+		slog.InfoContext(ctx, "calling payment provider", "provider", "stripe")
+		if r.URL.Query().Get("fail") == "1" { // simulate a timeout
+			slog.ErrorContext(ctx, "payment provider timed out", "attempt", 3)
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
 		w.WriteHeader(http.StatusOK)
 	})
 
-	http.ListenAndServe(":8080", flightrec.HTTPMiddleware(rec)(mux))
+	if err := http.ListenAndServe("127.0.0.1:8080", flightrec.HTTPMiddleware(rec)(mux)); err != nil {
+		panic(err)
+	}
 }
 ```
 
-The three changes are: create the recorder around your handler, set it as the default logger, wrap your router.
+Wrap the handler you already use, set the logger and wrap your router with the same recorder. Pass the request context to `slog.DebugContext` and other context-aware calls. Calls without the scope bypass the buffer.
+
+## What happens on a 502?
+
+Save the example as `main.go` in your Go module and run `go run main.go`. In another terminal, send one successful checkout and one simulated failure.
+
+```sh
+curl -i -X POST http://127.0.0.1:8080/checkout
+curl -i -X POST 'http://127.0.0.1:8080/checkout?fail=1'
+```
+
+The server writes one summary for the 200. For the 502 it writes the error immediately, then flushes the three earlier records when the handler returns.
+
+```jsonc
+// POST /checkout -> 200. Three records were buffered, then discarded.
+{"level":"INFO","msg":"request completed","flightrec.trace_id":"req-1041","duration":37660,"flightrec.dropped_records":3,"status":200,"method":"POST","path":"/checkout"}
+
+// POST /checkout -> 502. The error is written at once, followed by everything that led up to it.
+{"level":"ERROR","msg":"payment provider timed out","flightrec.trace_id":"req-1042","attempt":3}
+{"level":"DEBUG","msg":"loaded cart","flightrec.trace_id":"req-1042","flightrec.flush_reason":"error_log","items":3}
+{"level":"DEBUG","msg":"reserved inventory","flightrec.trace_id":"req-1042","flightrec.flush_reason":"error_log","warehouse":"eu-central-1"}
+{"level":"INFO","msg":"calling payment provider","flightrec.trace_id":"req-1042","flightrec.flush_reason":"error_log","provider":"stripe"}
+```
+
+Trace IDs are shortened and timestamps omitted here. Each buffered record keeps its original timestamp. Your trace IDs and duration will vary.
+
+## How it works
+
+<p align="center"><img src="docs/media/how-it-works.svg" alt="A healthy request's debug lines are buffered and dropped, leaving one summary line; a failed request writes every buffered line in order" width="100%"></p>
+
+1. Middleware opens a scope for each request, keyed by its trace ID.
+2. Records below the pass level (Warn by default) are buffered in that scope. Warnings and errors are written immediately, as before.
+3. When the request ends, the scope is kept if it logged an error, returned a 5xx, panicked, reached a configured `SlowAfter` threshold, called `flightrec.Flush`, or has a status that `FlushOnStatus` chooses.
+4. Otherwise the buffer is discarded and one summary line records the duration, status and how many records were dropped.
+
+A request that hangs never ends, so with `InFlightAfter` set, its records are written while it is still running ([details](docs/reference.md#requests-that-hang)).
+
+flightrec wraps the `slog.Handler` you already use, so existing log calls, formats and backends stay as they are, and the core module has no dependencies. Memory is bounded per request and for the whole process, with a counter for every drop; see [docs/reference.md](docs/reference.md) for options and limits.
 
 ## Usage
 
-### Keep a request that did not fail
+### Keep a request that returned 200
 
-Call `Flush` anywhere in the request. The reason appears on every flushed record.
+Call `Flush` to keep the buffer when the scope ends. The reason appears on each flushed record.
 
 ```go
 if order.Total != charged {
@@ -177,7 +206,7 @@ Cost of one request that makes 20 log calls with 3 attributes each, on a GitHub 
 | Plain slog, debug logging on (JSON to `io.Discard`) | 675 ns | 0 |
 | flightrec, failed request (buffered, then written) | 1,195 ns | 4 |
 
-Against always-on debug logging, a healthy request costs about 32% less CPU and writes one line; in the bundled demo, flightrec writes 94% fewer lines (92.5% fewer bytes). An [end-to-end test](docs/e2e-report.md) ran three services for 10 minutes at 300 req/s with flat memory. Details, methodology and the tracing numbers: [docs/benchmarks.md](docs/benchmarks.md).
+Against always-on debug logging, a healthy request costs about 32% less CPU in this benchmark and writes one line. The bundled demo writes 92.5% fewer bytes at a 1% failure rate. An [end-to-end test](docs/e2e-report.md) ran three services for 10 minutes at 300 req/s with flat memory. Details, methodology and the tracing numbers: [docs/benchmarks.md](docs/benchmarks.md).
 
 ## When to use it
 
@@ -198,6 +227,9 @@ Other limits are listed in [docs/reference.md](docs/reference.md#limits). Before
 | `runtime/trace.FlightRecorder` | Low-overhead recording of Go runtime events | Records application logs, not scheduler and GC events |
 
 ## Security
+
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/haawklabs/flightrec/badge)](https://scorecard.dev/viewer/?uri=github.com/haawklabs/flightrec)
+[![OpenSSF Best Practices](https://www.bestpractices.dev/projects/18010/badge)](https://www.bestpractices.dev/projects/18010)
 
 - **Dependencies:** the core module `github.com/haawklabs/flightrec` uses only the Go standard library; its [go.mod](go.mod) has no `require` lines. Integrations that need a dependency (gRPC, OpenTelemetry, Redis, NATS) are separate modules.
 - **Data it touches:** the log records you pass to it, held in memory per request and written to your own `slog.Handler`. With `StartJournal`, buffered records are also written to a journal file created with mode 0600. With `StartNotifier`, trace IDs and flush reasons are sent over the notifier you provide (Redis, NATS or in-memory).
@@ -220,13 +252,29 @@ The guides below are also published at [docs.haawklabs.com/flightrec](https://do
 - [Running flightrec safely](docs/security.md): public-facing services, notifier authentication, sensitive data
 - [Benchmarks](docs/benchmarks.md), [design](docs/design.md), [troubleshooting](docs/troubleshooting.md)
 
+### Use with coding agents
+
+See the [integration skill](skills/flightrec/SKILL.md) for wiring, troubleshooting and tests, or [llms.txt](llms.txt) for a compact reference. To install the skill with the skills CLI, run `npx skills add haawklabs/flightrec --skill flightrec`.
+
+### Full walkthrough
+
+<p align="center">
+  <img src="docs/media/walkthrough.svg" alt="flightrec walkthrough: the problem, how per-request buffering works, cross-service flush, crash recovery and OpenTelemetry spans" width="100%">
+  <br>
+  <sub>A 106-second walkthrough that loops. Also available as a <a href="https://github.com/haawklabs/flightrec/releases/download/v0.5.0/walkthrough.webm">video file</a>; generated from <a href="docs/media/src">docs/media/src</a>.</sub>
+</p>
+
 ## Contributing
 
 See [CONTRIBUTING.md](.github/CONTRIBUTING.md). To report a vulnerability, follow the [security policy](.github/SECURITY.md). The project's [governance](GOVERNANCE.md) and [maintainers](MAINTAINERS.md) are documented.
 
 ## License
 
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
+
 Apache-2.0. See [LICENSE](LICENSE).
+
+The Flightrec pilot is inspired by the [Go gopher](https://go.dev/blog/gopher) by Renee French ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)).
 
 <p align="center">
   <a href="https://github.com/haawklabs">

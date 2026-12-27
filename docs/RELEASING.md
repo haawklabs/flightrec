@@ -42,7 +42,7 @@ The `Submodules build without replace` CI job builds each submodule against the 
 
    For a submodule, use `git tag -a grpcflightrec/vX.Y.Z -m grpcflightrec/vX.Y.Z`.
 
-5. Create the GitHub release from the tag, using the changelog section as the notes.
+5. Create the GitHub release from the tag. Lead with one concrete problem a user can now solve and one runnable example or command. State which behavior is opt-in and any cost or compatibility caveats. Follow with module versions and the changelog section. For example, the v0.11.0 headline could be “Keep the debug history for an unexpected checkout 404”. Show how to select that path and status with `FlushOnStatus`.
 6. Verify that the new release builds with the latest release of every other module, from the module proxy, in an empty module. Put the module you released at `@vX.Y.Z` and the others at `@latest`:
 
    ```bash
@@ -56,7 +56,7 @@ The `Submodules build without replace` CI job builds each submodule against the 
    go build ./...
    ```
 
-7. Request the new version on pkg.go.dev so the documentation is indexed.
+7. Check the pinned demo command in the README against the new core version. Refresh the sample output, agent references and replay together if the workload changes. Request the new version on pkg.go.dev so the documentation is indexed.
 8. Close the milestone.
 
 ## Distribution integrity

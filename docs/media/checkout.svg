@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" role="img" aria-labelledby="title desc">
+<title id="title">Two checkouts, two logging decisions</title>
+<desc id="desc">The successful checkout emits one summary. The failed checkout emits an error and three earlier records. The separate 1,000 request demo emits 1,200 lines instead of 20,010.</desc>
+<rect width="1280" height="720" rx="26" fill="#0b222b"/>
+<path stroke="#30505b" stroke-width="2" d="M0 94H1280M0 612H1280"/>
+<circle cx="54" cy="47" r="10" fill="#ff7459"/>
+<style>text{font-family:'DejaVu Sans Mono',monospace}.scene{animation-duration:16s;animation-iteration-count:infinite;animation-timing-function:linear}
+@media(prefers-reduced-motion:reduce){.scene{animation:none!important;opacity:0}.summary{opacity:1}}</style>
+<text x="83" y="57" fill="#eff9f6" font-size="34" font-weight="bold">flightrec</text>
+<text x="860" y="55" fill="#a5bbc3" font-size="24">Go  /  log/slog  /  HTTP</text>
+<text x="48" y="676" fill="#85f5cf" font-size="29" font-weight="bold">$</text>
+<text x="90" y="676" fill="#eff9f6" font-size="27">go run github.com/haawklabs/flightrec/examples/demo@v0.11.0</text>
+<style>@keyframes s5{0.0000%{opacity:0}0.9375%{opacity:1}27.1875%{opacity:1}28.1250%{opacity:0}100.0000%{opacity:0}}</style>
+<g class="scene" style="animation-name:s5">
+<text x="50" y="169" fill="#eff9f6" font-size="43" font-weight="bold">POST /checkout</text>
+<text x="760" y="167" fill="#85f5cf" font-size="42" font-weight="bold">200 OK</text>
+<text x="50" y="240" fill="#a5bbc3" font-size="29">OUTPUT   /   one summary</text>
+</g>
+<style>@keyframes s11{0.0000%{opacity:0}4.0625%{opacity:0}5.0000%{opacity:1}27.1875%{opacity:1}28.1250%{opacity:0}100.0000%{opacity:0}}</style>
+<g class="scene" style="animation-name:s11">
+<text x="50" y="320" fill="#85f5cf" font-size="34" font-weight="bold">INFO</text>
+<text x="230" y="320" fill="#eff9f6" font-size="33">request completed   ·   3 dropped</text>
+</g>
+<style>@keyframes s16{0.0000%{opacity:0}28.1250%{opacity:0}29.0625%{opacity:1}64.6875%{opacity:1}65.6250%{opacity:0}100.0000%{opacity:0}}</style>
+<g class="scene" style="animation-name:s16">
+<text x="50" y="169" fill="#eff9f6" font-size="43" font-weight="bold">POST /checkout</text>
+<text x="760" y="167" fill="#ff9278" font-size="42" font-weight="bold">502 BAD GATEWAY</text>
+<text x="50" y="240" fill="#a5bbc3" font-size="29">OUTPUT   /   error first, then buffered history</text>
+</g>
+<style>@keyframes s22{0.0000%{opacity:0}32.1875%{opacity:0}33.1250%{opacity:1}64.6875%{opacity:1}65.6250%{opacity:0}100.0000%{opacity:0}}</style>
+<g class="scene" style="animation-name:s22">
+<text x="50" y="320" fill="#ff9278" font-size="34" font-weight="bold">ERROR</text>
+<text x="230" y="320" fill="#eff9f6" font-size="33">payment provider timed out</text>
+</g>
+<style>@keyframes s27{0.0000%{opacity:0}36.2500%{opacity:0}37.1875%{opacity:1}64.6875%{opacity:1}65.6250%{opacity:0}100.0000%{opacity:0}}</style>
+<g class="scene" style="animation-name:s27">
+<text x="50" y="389" fill="#85f5cf" font-size="34" font-weight="bold">DEBUG</text>
+<text x="230" y="389" fill="#eff9f6" font-size="33">loaded cart</text>
+</g>
+<style>@keyframes s32{0.0000%{opacity:0}40.3125%{opacity:0}41.2500%{opacity:1}64.6875%{opacity:1}65.6250%{opacity:0}100.0000%{opacity:0}}</style>
+<g class="scene" style="animation-name:s32">
+<text x="50" y="458" fill="#85f5cf" font-size="34" font-weight="bold">DEBUG</text>
+<text x="230" y="458" fill="#eff9f6" font-size="33">reserved inventory</text>
+</g>
+<style>@keyframes s37{0.0000%{opacity:0}44.3750%{opacity:0}45.3125%{opacity:1}64.6875%{opacity:1}65.6250%{opacity:0}100.0000%{opacity:0}}</style>
+<g class="scene" style="animation-name:s37">
+<text x="50" y="527" fill="#85f5cf" font-size="34" font-weight="bold">INFO</text>
+<text x="230" y="527" fill="#eff9f6" font-size="33">calling payment provider</text>
+</g>
+<style>@keyframes s42{0.0000%{opacity:0}65.6250%{opacity:0}66.5625%{opacity:1}99.0625%{opacity:1}100.0000%{opacity:0}}</style>
+<g class="scene summary" style="animation-name:s42">
+<text x="48" y="164" fill="#a5bbc3" font-size="30">1,000 requests   /   1% failed   /   20 debug calls each</text>
+<text x="50" y="247" fill="#eff9f6" font-size="32">slog Debug</text>
+<rect x="294" y="222" width="630.0" height="25" fill="#a5bbc3" rx="6"/>
+<text x="950" y="247" fill="#a5bbc3" font-size="31">20,010 lines</text>
+<text x="50" y="332" fill="#eff9f6" font-size="32">flightrec</text>
+<rect x="294" y="307" width="37.8" height="25" fill="#85f5cf" rx="6"/>
+<text x="950" y="332" fill="#85f5cf" font-size="31">1,200 lines</text>
+<text x="48" y="460" fill="#85f5cf" font-size="68" font-weight="bold">94% fewer lines</text>
+<text x="50" y="549" fill="#eff9f6" font-size="32">PASS   trace-0100 kept all 20 steps and the error</text>
+</g>
+</svg>

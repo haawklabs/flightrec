@@ -1,0 +1,4 @@
+interface:
+  display_name: "Flightrec"
+  short_description: "Add request-scoped slog buffering to Go services"
+  default_prompt: "Use $flightrec to wrap our HTTP logger and test a healthy request and a 502."
