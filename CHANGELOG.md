@@ -4,6 +4,9 @@ All notable changes to `flightrec` are documented in this file. This project adh
 
 ## [Unreleased]
 
+### Changed
+- Reduce contention and reuse common buffer sizes. New request buffers start smaller under memory pressure. Use `Recorder.LogAttrs` for typed attributes when caller source information is unnecessary.
+
 ### Fixed
 - Respect `MaxPerScope` when a large record replaces many smaller records, including the memory used by empty buffer slots.
 

@@ -653,11 +653,31 @@ func (s *Scope) TriggerState() (bool, string) {
 	return triggered, reason
 }
 
-var ringBufPool = sync.Pool{
-	New: func() any {
-		s := make([]bufferedEntry, initialRingCapacity)
-		return &s
-	},
+// Keep only the common sizes. Unusually large or cap-limited rings go
+// back to the GC. Pooled slices contain no references to request data.
+var ringPools [4]sync.Pool
+
+func ringPool(n int) *sync.Pool {
+	switch n {
+	case initialRingCapacity / 4:
+		return &ringPools[0]
+	case initialRingCapacity:
+		return &ringPools[1]
+	case 2 * initialRingCapacity:
+		return &ringPools[2]
+	case 4 * initialRingCapacity:
+		return &ringPools[3]
+	}
+	return nil
+}
+
+func acquireRing(n int) []bufferedEntry {
+	if pool := ringPool(n); pool != nil {
+		if p := pool.Get(); p != nil {
+			return *p.(*[]bufferedEntry)
+		}
+	}
+	return make([]bufferedEntry, n)
 }
 
 type bufferedEntry struct {
@@ -729,9 +749,9 @@ func (s *Scope) bufferRecord(rec slog.Record, recorder *Recorder, payloadSize in
 	s.payloadBytes += payloadSize
 	s.bytes = s.ringBytes + s.payloadBytes
 	delta := s.bytes - prevBytes
-	if s.bytes > 0 {
-		// Hold s.mu while linking so a scope that is closing concurrently
-		// can never be re-linked after End. Lock order is always s.mu -> listMu.
+	// Draining and total-cap eviction both reset bytes and unlink under
+	// s.mu. Only the next record needs the shared list lock again.
+	if prevBytes == 0 {
 		st.ensureLinked(s)
 	}
 	jid := s.jid.Load()
@@ -746,23 +766,15 @@ func (s *Scope) bufferRecord(rec slog.Record, recorder *Recorder, payloadSize in
 }
 
 func (s *Scope) initRingLocked(payloadSize, maxPerScope int64) {
-	if int64(initialRingCapacity)*entrySlotSize+payloadSize <= maxPerScope {
-		bp := ringBufPool.Get().(*[]bufferedEntry)
-		s.buf = *bp
-		s.ringBytes = int64(len(s.buf)) * entrySlotSize
-		s.head = 0
-		s.count = 0
-		return
+	// Under pressure, spend less of MaxTotal on empty slots. This is a
+	// sizing hint only. The same limits and eviction order still apply.
+	slots := int64(initialRingCapacity)
+	if limit := s.state.opts.MaxTotal; s.state.totalBytes.Load() >= limit-limit/4 {
+		slots /= 4
 	}
-	maxSlots := int((maxPerScope - payloadSize) / entrySlotSize)
-	if maxSlots < 1 {
-		maxSlots = 1
-	}
-	if maxSlots > initialRingCapacity {
-		maxSlots = initialRingCapacity
-	}
-	s.buf = make([]bufferedEntry, maxSlots)
-	s.ringBytes = int64(maxSlots) * entrySlotSize
+	slots = min(slots, (maxPerScope-payloadSize)/entrySlotSize)
+	s.buf = acquireRing(int(slots))
+	s.ringBytes = slots * entrySlotSize
 	s.head = 0
 	s.count = 0
 }
@@ -780,14 +792,7 @@ func (s *Scope) tryGrowRingLocked(payloadSize, maxPerScope int64) bool {
 		return false
 	}
 
-	var nb []bufferedEntry
-	if nextCap == initialRingCapacity {
-		bp := ringBufPool.Get().(*[]bufferedEntry)
-		nb = *bp
-	} else {
-		nb = make([]bufferedEntry, nextCap)
-	}
-
+	nb := acquireRing(nextCap)
 	for i := 0; i < s.count; i++ {
 		idx := (s.head + i) % curCap
 		nb[i] = s.buf[idx]
@@ -801,8 +806,8 @@ func (s *Scope) tryGrowRingLocked(payloadSize, maxPerScope int64) bool {
 }
 
 func releaseRingSlice(b []bufferedEntry) {
-	if len(b) == initialRingCapacity {
-		ringBufPool.Put(&b)
+	if pool := ringPool(len(b)); pool != nil {
+		pool.Put(&b)
 	}
 }
 

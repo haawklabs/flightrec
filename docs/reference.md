@@ -16,6 +16,12 @@ Options, trace ID rules, log attributes, flush reasons and limits. The API itsel
 
 Set both levels explicitly, as in the quick start. Outside a scope, records are delegated to `Next.Enabled` and `Next.Handle` unchanged; inside a scope, flushed records bypass `Next`'s level so debug detail for failed requests is never lost (see [Level Filtering](https://pkg.go.dev/github.com/haawklabs/flightrec#hdr-Level_Filtering)).
 
+For a hot path that does not need the caller file and line, use
+`rec.LogAttrs(ctx, slog.LevelDebug, "loaded cart", slog.Int("items", 3))`.
+It uses the same scope, levels and triggers as a logger built with
+`slog.New(rec)`, but omits caller lookup. Keep using the logger when you
+need source locations or attributes attached with `logger.With`.
+
 ## Requests that hang
 
 Records are normally written when a request ends, so a request that hangs writes nothing. With `InFlightAfter`, a sweep every quarter of that time finds requests that have run that long and writes their buffered records, after one Warn line, `request still running`, with the duration, method and path. Records logged later are written by the next sweeps, and the rest when the request ends, followed by a `request completed` line with its status and duration, so the outcome is not lost. A sweep never overlaps another: if `Next` blocks, the next sweep waits. Records written this way carry `flightrec.in_flight`. A request that was not already kept is kept with reason `slow_request`, the same reason as at its end, so the flush marker and notifier work with older versions.
@@ -50,6 +56,11 @@ The records carry `http_404`, and a `request completed` line follows them with t
 | --- | --- | --- |
 | `MaxPerScope` | 256 KB | The request drops its oldest records, and a single record larger than the limit is dropped by itself. Its flushed output is marked `flightrec.truncated` |
 | `MaxTotal` | 64 MB | The oldest requests lose their buffers |
+
+When active buffers use at least 75% of `MaxTotal`, new buffers start with
+up to six slots instead of 24. They grow on demand. The limits and eviction
+order stay the same. `BufferedBytes` counts active buffers. Empty backing
+arrays can remain in Go's pool until garbage collection.
 
 A failed request that lost every buffered record writes one `buffered records dropped` line at Warn level, with `flightrec.truncated` and `flightrec.dropped_records`, so the loss is visible in the log and not only in `Stats`.
 

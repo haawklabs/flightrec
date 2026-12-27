@@ -343,3 +343,35 @@ func BenchmarkFlightRec_Journaled(b *testing.B) {
 		sc.End(ctx, 200)
 	}
 }
+
+// Exercise growth past the initial ring and contention between independent scopes.
+func BenchmarkParallelBuffered(b *testing.B) {
+	for _, n := range []int{20, 80} {
+		b.Run(strconv.Itoa(n), func(b *testing.B) {
+			rec := flightrec.New(flightrec.Options{Next: slog.NewJSONHandler(io.Discard, nil)})
+			log := slog.New(rec)
+			b.ReportAllocs()
+			b.RunParallel(func(pb *testing.PB) {
+				for pb.Next() {
+					ctx, sc := flightrec.StartScope(context.Background(), rec, flightrec.ScopeMeta{TraceID: "0123456789abcdef0123456789abcdef"})
+					for i := range n {
+						log.DebugContext(ctx, "query", "rows", i)
+					}
+					sc.End(ctx, 200)
+				}
+			})
+		})
+	}
+}
+
+func BenchmarkRecorderLogAttrs(b *testing.B) {
+	rec := flightrec.New(flightrec.Options{Next: slog.NewJSONHandler(io.Discard, nil)})
+	b.ReportAllocs()
+	for b.Loop() {
+		ctx, s := flightrec.StartScope(context.Background(), rec, flightrec.ScopeMeta{TraceID: "0123456789abcdef0123456789abcdef", Method: "GET", Path: "/api/orders"})
+		for j := range logsPerRequest {
+			rec.LogAttrs(ctx, slog.LevelDebug, "db query executed", slog.String("table", "orders"), slog.Int("rows", j), slog.Bool("cached", true))
+		}
+		s.End(ctx, 200)
+	}
+}
