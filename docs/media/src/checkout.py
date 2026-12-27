@@ -1,4 +1,4 @@
-"""Generate a 16-second terminal replay from the pinned demo and the README example."""
+"""Generate a 16-second terminal replay from the pinned demo and the quickstart example."""
 
 from html import escape
 from pathlib import Path
