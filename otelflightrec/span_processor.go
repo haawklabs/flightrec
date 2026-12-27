@@ -400,14 +400,9 @@ func (sp *SpanProcessor) OnEnd(s sdktrace.ReadOnlySpan) {
 	if isLocalRoot && tb.rootSpan == nil {
 		rootCost := spanSlotSize + payloadSize
 		if rootCost > maxPerTrace {
-			tb.truncated = true
-			tb.droppedInTrace++
-			droppedByCap++
+			droppedByCap = 1
 		} else {
-			for tb.count > 0 && tb.ringBytes+tb.payloadBytes+rootCost > maxPerTrace {
-				_ = tb.popOldestChildLocked()
-				droppedByCap++
-			}
+			droppedByCap = tb.makeRoomLocked(rootCost, maxPerTrace)
 			tb.rootSpan = s
 			tb.rootBytes = rootCost
 			tb.bytes = tb.ringBytes + tb.payloadBytes + tb.rootBytes
@@ -423,21 +418,22 @@ func (sp *SpanProcessor) OnEnd(s sdktrace.ReadOnlySpan) {
 	}
 
 	delta := tb.bytes - prevBytes
-	if tb.bytes > 0 {
+	if prevBytes == 0 && tb.bytes > 0 {
 		// Hold tb.mu while linking into the eviction list.
 		// Lock order is strictly tb.mu -> sp.listMu.
 		sp.ensureLinked(tb)
 	}
 
+	var overLimit bool
+	if delta != 0 {
+		overLimit = sp.totalBytes.Add(delta) > sp.opts.MaxTotalBytes
+	}
 	shouldFinalize := tb.shouldFinalizeLocked()
 	tb.mu.Unlock()
 
 	sp.spansBuffered.Add(1)
-	if delta != 0 {
-		newTotal := sp.totalBytes.Add(delta)
-		if newTotal > sp.opts.MaxTotalBytes {
-			sp.enforceTotalCap(tb)
-		}
+	if overLimit {
+		sp.enforceTotalCap(tb)
 	}
 
 	if scopeToTrigger != nil {
@@ -587,6 +583,9 @@ func (sp *SpanProcessor) finalizeTrace(tb *traceBuffer) {
 			tb.bytes = 0
 		}
 	}
+	if freedBytes > 0 {
+		sp.totalBytes.Add(-freedBytes)
+	}
 	tb.mu.Unlock()
 
 	sp.tracesMu.Lock()
@@ -598,9 +597,6 @@ func (sp *SpanProcessor) finalizeTrace(tb *traceBuffer) {
 	}
 	sp.tracesMu.Unlock()
 
-	if freedBytes > 0 {
-		sp.totalBytes.Add(-freedBytes)
-	}
 	sp.activeTraces.Add(-1)
 
 	if triggered {
@@ -730,11 +726,11 @@ func (sp *SpanProcessor) enforceTotalCap(current *traceBuffer) {
 		alreadyEvicted := victim.evictedByTotalCap
 		victim.evictedByTotalCap = true
 		sp.unlinkTrace(victim)
-		victim.mu.Unlock()
-
 		if freed > 0 {
 			sp.totalBytes.Add(-freed)
 		}
+		victim.mu.Unlock()
+
 		if dropped > 0 {
 			sp.spansDroppedTotalCap.Add(dropped)
 		}
@@ -789,6 +785,9 @@ func (sp *SpanProcessor) evictStaleTrace(tb *traceBuffer) {
 	sp.unlinkTrace(tb)
 	droppedChildren, droppedRoot, freed := tb.clearAndReleaseLocked(true)
 	fScope := tb.scope
+	if freed > 0 {
+		sp.totalBytes.Add(-freed)
+	}
 	tb.mu.Unlock()
 
 	sp.tracesMu.Lock()
@@ -800,9 +799,6 @@ func (sp *SpanProcessor) evictStaleTrace(tb *traceBuffer) {
 	}
 	sp.tracesMu.Unlock()
 
-	if freed > 0 {
-		sp.totalBytes.Add(-freed)
-	}
 	dropped := uint64(droppedChildren)
 	if droppedRoot {
 		dropped++

@@ -80,26 +80,36 @@ func (tb *traceBuffer) shouldFinalizeLocked() bool {
 	return false
 }
 
+// makeRoomLocked evicts children in order. After the last eviction the
+// unused slots alone may still prevent the incoming span from fitting.
+func (tb *traceBuffer) makeRoomLocked(cost, limit int64) uint64 {
+	before := tb.count
+	for tb.count > 0 && tb.ringBytes+tb.payloadBytes+tb.rootBytes+cost > limit {
+		tb.popOldestChildLocked()
+	}
+	if tb.ringBytes+tb.rootBytes+cost > limit {
+		releaseSpanRing(tb.buf)
+		tb.buf = nil
+		tb.ringBytes = 0
+		tb.bytes = tb.rootBytes
+	}
+	return uint64(before - tb.count)
+}
+
 func (tb *traceBuffer) bufferChildLocked(s sdktrace.ReadOnlySpan, payloadSize, maxPerTrace int64) uint64 {
 	if spanSlotSize+payloadSize+tb.rootBytes > maxPerTrace {
 		return 1
 	}
 
 	var evicted uint64
-	if len(tb.buf) == 0 {
-		tb.initRingLocked(payloadSize, maxPerTrace)
-	} else if tb.count == len(tb.buf) {
-		if !tb.tryGrowRingLocked(payloadSize, maxPerTrace) {
-			_ = tb.popOldestChildLocked()
-			evicted++
-		}
-	}
-
-	for tb.count > 0 && tb.ringBytes+tb.payloadBytes+tb.rootBytes+payloadSize > maxPerTrace {
-		_ = tb.popOldestChildLocked()
+	if tb.count > 0 && tb.count == len(tb.buf) && !tb.tryGrowRingLocked(payloadSize, maxPerTrace) {
+		tb.popOldestChildLocked()
 		evicted++
 	}
-
+	evicted += tb.makeRoomLocked(payloadSize, maxPerTrace)
+	if len(tb.buf) == 0 {
+		tb.initRingLocked(payloadSize, maxPerTrace)
+	}
 	idx := (tb.head + tb.count) % len(tb.buf)
 	tb.buf[idx] = bufferedSpan{
 		span: s,
@@ -113,23 +123,9 @@ func (tb *traceBuffer) bufferChildLocked(s sdktrace.ReadOnlySpan, payloadSize, m
 
 func (tb *traceBuffer) initRingLocked(payloadSize, maxPerTrace int64) {
 	avail := maxPerTrace - tb.rootBytes
-	if int64(initialSpanRingCap)*spanSlotSize+payloadSize <= avail {
-		bp := spanRingPool.Get().(*[]bufferedSpan)
-		tb.buf = *bp
-		tb.ringBytes = int64(len(tb.buf)) * spanSlotSize
-		tb.head = 0
-		tb.count = 0
-		return
-	}
-	maxSlots := int((avail - payloadSize) / spanSlotSize)
-	if maxSlots < 1 {
-		maxSlots = 1
-	}
-	if maxSlots > initialSpanRingCap {
-		maxSlots = initialSpanRingCap
-	}
-	tb.buf = make([]bufferedSpan, maxSlots)
-	tb.ringBytes = int64(maxSlots) * spanSlotSize
+	slots := min(int64(initialSpanRingCap), (avail-payloadSize)/spanSlotSize)
+	tb.buf = acquireSpanRing(int(slots))
+	tb.ringBytes = slots * spanSlotSize
 	tb.head = 0
 	tb.count = 0
 }
@@ -148,18 +144,9 @@ func (tb *traceBuffer) tryGrowRingLocked(payloadSize, maxPerTrace int64) bool {
 		return false
 	}
 
-	var nb []bufferedSpan
-	if nextCap == initialSpanRingCap {
-		bp := spanRingPool.Get().(*[]bufferedSpan)
-		nb = *bp
-	} else {
-		nb = make([]bufferedSpan, nextCap)
-	}
-	for i := 0; i < tb.count; i++ {
-		idx := (tb.head + i) % curCap
-		nb[i] = tb.buf[idx]
-		tb.buf[idx] = bufferedSpan{}
-	}
+	nb := acquireSpanRing(nextCap)
+	n := copy(nb, tb.buf[tb.head:])
+	copy(nb[n:], tb.buf[:tb.head])
 	releaseSpanRing(tb.buf)
 	tb.buf = nb
 	tb.head = 0
@@ -167,31 +154,34 @@ func (tb *traceBuffer) tryGrowRingLocked(payloadSize, maxPerTrace int64) bool {
 	return true
 }
 
+func acquireSpanRing(n int) []bufferedSpan {
+	if n == initialSpanRingCap {
+		return *spanRingPool.Get().(*[]bufferedSpan)
+	}
+	return make([]bufferedSpan, n)
+}
+
 func releaseSpanRing(b []bufferedSpan) {
 	if len(b) == initialSpanRingCap {
+		clear(b)
 		spanRingPool.Put(&b)
 	}
 }
 
-func (tb *traceBuffer) popOldestChildLocked() bufferedSpan {
-	e := tb.buf[tb.head]
+func (tb *traceBuffer) popOldestChildLocked() {
+	size := tb.buf[tb.head].size
 	tb.buf[tb.head] = bufferedSpan{}
 	tb.head = (tb.head + 1) % len(tb.buf)
 	tb.count--
 	if tb.count == 0 {
 		tb.head = 0
 	}
-	tb.payloadBytes -= e.size
+	tb.payloadBytes -= size
 	tb.bytes = tb.ringBytes + tb.payloadBytes + tb.rootBytes
-	return e
 }
 
 func (tb *traceBuffer) clearAndReleaseLocked(clearRoot bool) (droppedChildren int, droppedRoot bool, freedBytes int64) {
 	droppedChildren = tb.count
-	for i := 0; i < tb.count; i++ {
-		idx := (tb.head + i) % len(tb.buf)
-		tb.buf[idx] = bufferedSpan{}
-	}
 	releaseSpanRing(tb.buf)
 	tb.buf = nil
 	tb.head = 0
@@ -216,19 +206,10 @@ func (tb *traceBuffer) drainAndReleaseLocked() (children []sdktrace.ReadOnlySpan
 		for i := 0; i < tb.count; i++ {
 			idx := (tb.head + i) % len(tb.buf)
 			children[i] = tb.buf[idx].span
-			tb.buf[idx] = bufferedSpan{}
 		}
 	}
-	releaseSpanRing(tb.buf)
-	tb.buf = nil
-	tb.head = 0
-	tb.count = 0
-	tb.ringBytes = 0
-	tb.payloadBytes = 0
 	root = tb.rootSpan
-	tb.rootSpan = nil
-	tb.rootBytes = 0
-	tb.bytes = 0
+	tb.clearAndReleaseLocked(true)
 	return children, root, freedBytes
 }
 
