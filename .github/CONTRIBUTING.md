@@ -41,6 +41,8 @@ make bench
 make demo
 ```
 
+Keep the core free of external dependencies. Prefer removing unused code to adding abstractions for future options. Explain the use case for any new public API, and test memory limits and failure behavior when changing buffering or delivery.
+
 For benchmark comparisons, run each side with `-count=10` and compare with [benchstat](https://pkg.go.dev/golang.org/x/perf/cmd/benchstat).
 
 ## Pull requests

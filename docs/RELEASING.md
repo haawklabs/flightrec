@@ -30,6 +30,7 @@ The `Submodules build without replace` CI job builds each submodule against the 
    versions for security fixes without disclosing an unresolved private report.
 2. Open a PR titled `chore: release vX.Y.Z` that:
    - renames `## [Unreleased]` in `CHANGELOG.md` to `## [vX.Y.Z] - YYYY-MM-DD`, listing breaking changes first;
+   - runs `make sync-demo` after updating the core version to refresh all demo pins and the agent skill, then reviews the diff;
    - regenerates the numbers in `README.md` if the hot path changed.
 3. Merge it once CI is green.
 4. Tag the merge commit on `main` with an annotated tag and push it:

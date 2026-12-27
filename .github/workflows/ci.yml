@@ -120,6 +120,10 @@ jobs:
           go-version: 1.27.x
           cache-dependency-path: '**/go.sum'
       - run: make tidy
+      - name: Check demo version pins
+        run: python3 .github/scripts/demo_pins.py --check
+      - name: Test retry decisions offline
+        run: bash .github/tests/rerun.sh
 
   vuln:
     name: govulncheck (${{ matrix.module }})

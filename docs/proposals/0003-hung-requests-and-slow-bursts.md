@@ -2,7 +2,7 @@
 
 | | |
 | --- | --- |
-| Status | Accepted; `InFlightAfter` first, then the cap |
+| Status | Implemented in v0.10.0 (`InFlightAfter` and `MaxSlowFlushesPerSecond`) |
 | Issues | #166 (hung requests), #139 (slow bursts) |
 | Scope | core module only |
 
