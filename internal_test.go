@@ -1187,7 +1187,7 @@ func TestLargeRecordAfterSmallRecordsRespectsScopeCap(t *testing.T) {
 }
 
 func TestRingPressureAndRelink(t *testing.T) {
-	// A full initial ring leaves room for two small ones, but not another full ring.
+	// A full initial ring leaves room for one small ring, but not another full ring.
 	r := New(Options{MaxTotal: int64(initialRingCapacity) * entrySlotSize * 4 / 3, Next: slog.DiscardHandler})
 	start := func() (context.Context, *Scope) {
 		ctx, s := StartScope(t.Context(), r, ScopeMeta{})

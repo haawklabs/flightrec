@@ -448,11 +448,11 @@ func (s *Scope) finish(ctx context.Context, statusCode int, extraSummaryAttr slo
 	} else {
 		healthyDropped, freedBytes = s.clearAndReleasePoolLocked()
 	}
-	s.mu.Unlock()
-
 	if freedBytes > 0 {
 		st.totalBytes.Add(-freedBytes)
 	}
+	s.mu.Unlock()
+
 	st.activeScopes.Add(-1)
 	if h := st.hub.Load(); h != nil {
 		h.scopeEnded(s, traceID, triggered, reason)
@@ -748,17 +748,16 @@ func (s *Scope) bufferRecord(rec slog.Record, recorder *Recorder, payloadSize in
 	s.count++
 	s.payloadBytes += payloadSize
 	s.bytes = s.ringBytes + s.payloadBytes
-	delta := s.bytes - prevBytes
 	// Draining and total-cap eviction both reset bytes and unlink under
 	// s.mu. Only the next record needs the shared list lock again.
 	if prevBytes == 0 {
 		st.ensureLinked(s)
 	}
+	newTotal := st.totalBytes.Add(s.bytes - prevBytes)
 	jid := s.jid.Load()
 	s.mu.Unlock()
 
 	st.recordsBuffered.Add(1)
-	newTotal := st.totalBytes.Add(delta)
 	if newTotal > st.opts.MaxTotal {
 		st.enforceTotalCap(s)
 	}
@@ -970,9 +969,9 @@ func (s *Scope) writeInFlight(now time.Time) {
 	first := !s.writtenInFlight
 	s.writtenInFlight = true
 	oldJID, rotated := st.journalRotate(s)
+	st.totalBytes.Add(-freed)
 	s.mu.Unlock()
 
-	st.totalBytes.Add(-freed)
 	ctx := context.Background()
 	if tid, ok := ParseTraceIDHex(traceID); ok {
 		ctx = st.injectTraceContext(ctx, TraceContext{TraceID: tid})
@@ -1075,11 +1074,11 @@ func (st *recorderState) enforceTotalCap(current *Scope) {
 		alreadyEvicted := victim.evictedByTotalCap
 		victim.evictedByTotalCap = true
 		st.unlinkScope(victim)
-		victim.mu.Unlock()
-
 		if freed > 0 {
 			st.totalBytes.Add(-freed)
 		}
+		victim.mu.Unlock()
+
 		if dropped > 0 {
 			st.recordsDroppedTotalCap.Add(dropped)
 		}
