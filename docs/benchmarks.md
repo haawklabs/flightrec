@@ -6,7 +6,7 @@ The core measurements below use the [GitHub Actions run for ae938c2](https://git
 go test -count=10 -bench=. -benchmem -run='^$' . && go run ./examples/demo   # from the repository root
 ```
 
-Cost of one request that makes 20 log calls with 3 attributes each:
+Each request makes 20 log calls. Debug calls carry three attributes each. The Warn benchmark uses two.
 
 | Path | Time per log call | Allocations per request |
 | --- | ---: | ---: |
@@ -14,7 +14,7 @@ Cost of one request that makes 20 log calls with 3 attributes each:
 | **flightrec, healthy request (buffered, then discarded)** | **411 ns** | **4** |
 | flightrec, healthy request kept for `Retain` | 501 ns | 8 |
 | Plain slog, debug logging on (JSON to `io.Discard`) | 571 ns | 0 |
-| flightrec, records at Warn or above (written immediately) | 817 ns | 4 |
+| flightrec, Warn records (written immediately) | 817 ns | 4 |
 | flightrec, failed request (buffered, then written) | 1,072 ns | 4 |
 
 How to read this:
