@@ -4,10 +4,15 @@ All notable changes to `flightrec` are documented in this file. This project adh
 
 ## [Unreleased]
 
+## [v0.12.0] - 2026-12-27
+
+This release updates the core module only. The gRPC, OpenTelemetry, Redis and NATS modules remain at `v0.5.1`, `v0.4.0`, `v0.5.0` and `v0.5.0`, respectively. Go 1.26 or later is required.
+
 ### Added
 - Use `Recorder.LogAttrs` for typed attributes when caller source information is unnecessary.
 - The optional [async writer](docs/reference.md#slow-log-destinations) bounds pending writes and bytes. It drops new writes on overload and exposes loss counters.
 - Inspect a trace or replay its original JSON in timestamp order with [the Flightrec command](README.md#inspect-a-trace-locally).
+- Monitor recorder pressure and drops with the [Prometheus example and Grafana dashboard](examples/prometheus).
 
 ### Changed
 - Reduce contention and reuse common buffer sizes. New request buffers start smaller under memory pressure.

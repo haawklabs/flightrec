@@ -1,9 +1,9 @@
 # Benchmarks
 
-Measured on `main` at 010c339 (the code released as v0.3.0) by the [Benchmarks workflow](https://github.com/haawklabs/flightrec/actions/runs/43714183457) on a GitHub Actions runner (AMD EPYC 9V74, 4 vCPU, linux/amd64, Go 1.27.4): 10 alternating runs, benchstat medians. Absolute numbers depend on the machine; the ratios are what carry over. Reproduce locally with:
+The core measurements below use the [GitHub Actions run for ae938c2](https://github.com/haawklabs/flightrec/actions/runs/52113868330), which has the same Go code as v0.12.0. The runner used an Intel Xeon 6975P-C, 4 vCPUs, linux/amd64 and Go 1.27.5. Each time per call is the median of ten request timings divided by 20. Results depend on hardware and workload.
 
 ```bash
-go test -bench=. -benchmem -run='^$' . && go run ./examples/demo   # from the repository root
+go test -count=10 -bench=. -benchmem -run='^$' . && go run ./examples/demo   # from the repository root
 ```
 
 Cost of one request that makes 20 log calls with 3 attributes each:
@@ -11,20 +11,21 @@ Cost of one request that makes 20 log calls with 3 attributes each:
 | Path | Time per log call | Allocations per request |
 | --- | ---: | ---: |
 | Plain slog, debug logging off | 7 ns | 0 |
-| **flightrec, healthy request (buffered, then discarded)** | **459 ns** | **4** |
-| flightrec, healthy request kept for `Retain` | 545 ns | 8 |
-| Plain slog, debug logging on (JSON to `io.Discard`) | 675 ns | 0 |
-| flightrec, records at Warn or above (written immediately) | 955 ns | 4 |
-| flightrec, failed request (buffered, then written) | 1,195 ns | 4 |
+| **flightrec, healthy request (buffered, then discarded)** | **411 ns** | **4** |
+| flightrec, healthy request kept for `Retain` | 501 ns | 8 |
+| Plain slog, debug logging on (JSON to `io.Discard`) | 571 ns | 0 |
+| flightrec, records at Warn or above (written immediately) | 817 ns | 4 |
+| flightrec, failed request (buffered, then written) | 1,072 ns | 4 |
 
 How to read this:
 
-- Against always-on debug logging, a healthy request costs about 32% less CPU and writes one line.
-- Against debug logging turned off, buffering is not free. Each buffered call costs about 460 ns, most of it the timestamp and caller lookup that `slog` performs for any enabled record. That is the price of having the detail when a request fails.
-- With `slog.TextHandler` the saving is a little larger: plain slog at Debug costs 768 ns per call against 471 ns for a healthy flightrec request, with the same 4 allocations per request ([run](https://github.com/haawklabs/flightrec/actions/runs/50491509362), same runner type, Go 1.27; the JSON pair measured 657 and 465 ns in that run). Buffering does not format records, so its cost hardly depends on the handler.
+- Against always-on debug logging, a healthy request takes about 28% less time and writes one line.
+- Against debug logging turned off, buffering is not free. Each buffered call costs about 411 ns, most of it the timestamp and caller lookup that `slog` performs for any enabled record. That is the price of having the detail when a request fails.
+- With `slog.TextHandler`, plain slog at Debug takes 665 ns per call and a healthy Flightrec request takes 421 ns per call.
+- If you can omit caller information, `Recorder.LogAttrs` takes 267 ns per call on this healthy path, with 4 allocations per request.
 - Calls with more than 5 attributes allocate once per call, as they do in `slog` itself (24 allocations per request against 20 for plain slog, measured with a child logger and 6 attributes).
-- `Retain` copies `slog.Any` values when a request ends. With one struct pointer per call (logged 20 times, encoded once) a retained request takes 13.3 µs against 8.6 µs discarded; many distinct pointers per request cost more.
-- With a notifier attached, starting and ending a scope costs roughly 100 to 120 ns more under parallel load (759 ns against 641 ns per minimal request, with about 6% run-to-run noise).
+- `Retain` copies `slog.Any` values when a request ends. With one struct pointer per call (logged 20 times, encoded once) a retained request takes 12.2 µs against 7.4 µs discarded; many distinct pointers per request cost more.
+- With a notifier attached, starting and ending a scope costs about 130 ns more under parallel load (824 ns against 694 ns per minimal request).
 
 Log volume in the bundled demo, 1,000 requests with 1% failing and 20 debug records each:
 
