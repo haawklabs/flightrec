@@ -1,6 +1,6 @@
 # What is flightrec
 
-flightrec is a handler for Go's `log/slog` that works like an aircraft flight recorder. It records every request's debug and info logs in memory and writes them out only when that request fails or runs slowly. A healthy request leaves one summary line.
+flightrec is a handler for Go's `log/slog` that works like an aircraft flight recorder. It buffers debug and info logs per request and writes the recent history when a request fails. Set `SlowAfter` to capture slow requests too. A healthy request normally leaves one summary line.
 
 ## Run a checkout
 
@@ -22,7 +22,7 @@ Services log everything in case it is needed later, and pay to ship and store it
 
 1. Middleware opens a scope for each request, keyed by its trace ID.
 2. Records below the pass level (Warn by default) are buffered in that scope. Warnings and errors are written immediately, as before.
-3. When the request ends, the scope is kept if it logged an error, returned a 5xx, panicked, ran longer than `SlowAfter`, or called `flightrec.Flush`.
+3. When the request ends, the scope is kept if it logged an error, returned a 5xx, panicked, reached a configured `SlowAfter` threshold, or called `flightrec.Flush`.
 4. Otherwise the buffer is discarded and one summary line records the duration, status and how many records were dropped.
 
 flightrec wraps the `slog.Handler` you already use, so existing log calls, formats and backends stay as they are. The core module uses only the Go standard library. Memory is bounded per request and for the whole process, with a counter for every drop.

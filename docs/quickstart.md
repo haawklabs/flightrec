@@ -43,15 +43,34 @@ func main() {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/checkout", func(w http.ResponseWriter, r *http.Request) {
-		slog.DebugContext(r.Context(), "loaded cart", "items", 3)
+		ctx := r.Context()
+		slog.DebugContext(ctx, "loaded cart", "items", 3)
+		slog.DebugContext(ctx, "reserved inventory", "warehouse", "eu-central-1")
+		slog.InfoContext(ctx, "calling payment provider", "provider", "stripe")
+		if r.URL.Query().Get("fail") == "1" { // simulate a timeout
+			slog.ErrorContext(ctx, "payment provider timed out", "attempt", 3)
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
 		w.WriteHeader(http.StatusOK)
 	})
 
-	http.ListenAndServe(":8080", flightrec.HTTPMiddleware(rec)(mux))
+	if err := http.ListenAndServe("127.0.0.1:8080", flightrec.HTTPMiddleware(rec)(mux)); err != nil {
+		panic(err)
+	}
 }
 ```
 
 The three changes are: create the recorder around your handler, set it as the default logger, wrap your router. Log with the `...Context` functions so each record is tied to its request.
+
+Save the example as `main.go` in your Go module and run `go run main.go`. In another terminal, send one successful checkout and one simulated failure.
+
+```sh
+curl -i -X POST http://127.0.0.1:8080/checkout
+curl -i -X POST 'http://127.0.0.1:8080/checkout?fail=1'
+```
+
+The 200 produces a summary with three discarded records. For the 502, look for the error followed by the two debug records and the info record.
 
 <a id="keep-a-request-that-did-not-fail" name="keep-a-request-that-did-not-fail"></a>
 

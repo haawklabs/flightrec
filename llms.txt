@@ -1,6 +1,6 @@
 # flightrec
 
-> A Go log/slog handler that buffers request logs, writes warnings and errors immediately, and keeps debug history for failures and slow requests. Healthy requests normally produce one summary. The core uses the standard library.
+> A Go log/slog handler that buffers request logs, writes warnings and errors immediately, and keeps debug history for failures. Set `SlowAfter` to capture slow requests too. Healthy requests normally produce one summary. The core uses the standard library.
 
 Go 1.26+. Try `go run github.com/haawklabs/flightrec/examples/demo@v0.11.0`. The demo checks one failed trace and compares 1,000 checkouts against always-on Debug. Results depend on workload and failure rate.
 

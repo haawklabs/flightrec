@@ -6,7 +6,7 @@
 [![Go Reference](https://pkg.go.dev/badge/github.com/haawklabs/flightrec.svg)](https://pkg.go.dev/github.com/haawklabs/flightrec)
 [![Release](https://img.shields.io/github/v/release/haawklabs/flightrec?sort=semver)](https://github.com/haawklabs/flightrec/releases)
 
-Wrap your Go `log/slog` handler to buffer debug and info records per request. Warnings and errors go straight to your sink. A failed or slow request also writes the recent history that led up to it. The core uses only the standard library.
+Wrap your Go `log/slog` handler to buffer debug and info records per request. Warnings and errors go straight to your sink. A failed request also writes its buffered history. Set `SlowAfter` to capture slow requests too. The core uses only the standard library.
 
 ## Try it in one command
 
@@ -55,11 +55,21 @@ func main() {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/checkout", func(w http.ResponseWriter, r *http.Request) {
-		slog.DebugContext(r.Context(), "loaded cart", "items", 3)
+		ctx := r.Context()
+		slog.DebugContext(ctx, "loaded cart", "items", 3)
+		slog.DebugContext(ctx, "reserved inventory", "warehouse", "eu-central-1")
+		slog.InfoContext(ctx, "calling payment provider", "provider", "stripe")
+		if r.URL.Query().Get("fail") == "1" { // simulate a timeout
+			slog.ErrorContext(ctx, "payment provider timed out", "attempt", 3)
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
 		w.WriteHeader(http.StatusOK)
 	})
 
-	http.ListenAndServe(":8080", flightrec.HTTPMiddleware(rec)(mux))
+	if err := http.ListenAndServe("127.0.0.1:8080", flightrec.HTTPMiddleware(rec)(mux)); err != nil {
+		panic(err)
+	}
 }
 ```
 
@@ -67,7 +77,14 @@ Wrap the handler you already use, set the logger and wrap your router with the s
 
 ## What happens on a 502?
 
-Here is a smaller example with three buffered records per checkout.
+Save the example as `main.go` in your Go module and run `go run main.go`. In another terminal, send one successful checkout and one simulated failure.
+
+```sh
+curl -i -X POST http://127.0.0.1:8080/checkout
+curl -i -X POST 'http://127.0.0.1:8080/checkout?fail=1'
+```
+
+The server writes one summary for the 200. For the 502 it writes the error immediately, then flushes the three earlier records when the handler returns.
 
 ```jsonc
 // POST /checkout -> 200. Three records were buffered, then discarded.
@@ -80,7 +97,7 @@ Here is a smaller example with three buffered records per checkout.
 {"level":"INFO","msg":"calling payment provider","flightrec.trace_id":"req-1042","flightrec.flush_reason":"error_log","provider":"stripe"}
 ```
 
-Real output from the same handler code, with the `time` field removed. Every record keeps its original timestamp.
+Trace IDs are shortened and timestamps omitted here. Each buffered record keeps its original timestamp. Your trace IDs and duration will vary.
 
 ## How it works
 
@@ -88,7 +105,7 @@ Real output from the same handler code, with the `time` field removed. Every rec
 
 1. Middleware opens a scope for each request, keyed by its trace ID.
 2. Records below the pass level (Warn by default) are buffered in that scope. Warnings and errors are written immediately, as before.
-3. When the request ends, the scope is kept if it logged an error, returned a 5xx, panicked, ran longer than `SlowAfter`, called `flightrec.Flush`, or has a status that `FlushOnStatus` chooses.
+3. When the request ends, the scope is kept if it logged an error, returned a 5xx, panicked, reached a configured `SlowAfter` threshold, called `flightrec.Flush`, or has a status that `FlushOnStatus` chooses.
 4. Otherwise the buffer is discarded and one summary line records the duration, status and how many records were dropped.
 
 A request that hangs never ends, so with `InFlightAfter` set, its records are written while it is still running ([details](docs/reference.md#requests-that-hang)).
