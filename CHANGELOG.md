@@ -10,6 +10,9 @@ All notable changes to `flightrec` are documented in this file. This project adh
 ### Fixed
 - Respect `MaxPerScope` when a large record replaces many smaller records, including the memory used by empty buffer slots.
 
+### Added
+- The optional [async writer](docs/reference.md#slow-log-destinations) bounds pending writes and bytes. It drops new writes on overload and exposes loss counters.
+
 ## [v0.11.0] - 2026-12-23
 
 Modules released: core `v0.11.0`. `grpcflightrec`, `otelflightrec`, `notifier/redisnotifier` and `notifier/natsnotifier` are unchanged at `v0.5.1`, `v0.4.0`, `v0.5.0` and `v0.5.0` and work with core `v0.11.0`. `FlushOnStatus` is off by default.

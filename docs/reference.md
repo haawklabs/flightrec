@@ -64,6 +64,28 @@ arrays can remain in Go's pool until garbage collection.
 
 A failed request that lost every buffered record writes one `buffered records dropped` line at Warn level, with `flightrec.truncated` and `flightrec.dropped_records`, so the loss is visible in the log and not only in `Stats`.
 
+## Slow log destinations
+
+If a slow writer stalls requests, put [async](../async/writer.go) under your
+formatter. Only the destination write moves off the request path. Formatting
+and redaction still run synchronously. The default recorder is unchanged.
+
+```go
+w, err := async.New(os.Stderr, 1024, 4<<20)
+if err != nil {
+    return err
+}
+rec := flightrec.New(flightrec.Options{Next: slog.NewJSONHandler(w, nil)})
+```
+
+Stop producers, then call `w.Shutdown(ctx)` and check its error before closing
+the destination. A timeout cannot interrupt an underlying write. Set a write
+deadline on network sinks. Monitor `w.Stats().Dropped` and `Failed` independently
+of recorder counters. At capacity the newest write is lost, even for errors.
+One trace may be partially delivered. A crash loses pending writes and the
+journal can mark a scope complete before the queue drains. Use a synchronous
+destination when delivery matters more than latency.
+
 ## Trace IDs from requests
 
 The trace ID is taken from the trace already in the request context if there is one (OpenTelemetry middleware or interceptors that run before flightrec, or `Options.TraceExtractor`), so logs, spans and cross-service flush all use the same trace. Either middleware order works with `otelflightrec`: when OpenTelemetry middleware runs inside flightrec's, the server span's trace replaces a generated or header ID as soon as the span starts, and a header ID stays an alias, so services that forwarded it still match the request for cross-service flush. Otherwise it is taken from `traceparent`, then `X-Trace-Id`, then `X-Request-Id`, and finally generated. `traceparent` must be valid as the W3C Trace Context specification defines it (lowercase hex, non-zero IDs). `X-Trace-Id` and `X-Request-Id` values are used only when they are 1 to 128 bytes of letters, digits and `_ . : - / + = @`; otherwise the next source is tried.
