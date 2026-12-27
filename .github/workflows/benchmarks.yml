@@ -6,7 +6,7 @@ name: Benchmarks
 on:
   pull_request:
     branches: [main]
-    paths: ['*.go', 'go.mod', 'internal/**', '.github/workflows/benchmarks.yml', '.github/scripts/benchcheck.py']
+    paths: ['*.go', 'go.mod', 'internal/**', '.github/workflows/benchmarks.yml', '.github/scripts/*benchcheck.py']
   push:
     branches: [main]
     paths: ['**.go', 'go.mod']
@@ -132,6 +132,8 @@ jobs:
             benchstat base=base.txt head=head.txt
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Test benchmark report parsing
+        run: python3 .github/scripts/test_benchcheck.py
       - name: Check regressions
         if: steps.refs.outputs.skip != 'true' && github.event_name != 'workflow_dispatch'
         run: benchstat -format csv base.txt head.txt | python3 .github/scripts/benchcheck.py
