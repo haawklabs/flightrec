@@ -40,6 +40,10 @@ tidy: ## Fail if go mod tidy would change go.mod or go.sum in any module.
 vuln: ## Run govulncheck in every module.
 	@for m in $(MODULES); do echo "== vuln $$m"; (cd $$m && govulncheck ./...) || exit 1; done
 
+.PHONY: sync-demo
+sync-demo: ## Sync demo pins with the latest core version in CHANGELOG.md.
+	python3 .github/scripts/demo_pins.py
+
 .PHONY: demo
 demo: ## Run the volume and fidelity demo.
 	go run ./examples/demo
