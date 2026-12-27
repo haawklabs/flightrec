@@ -1152,3 +1152,36 @@ func TestSlowFlushCapHeaderRefusalThenHang(t *testing.T) {
 		t.Errorf("stats %+v", st)
 	}
 }
+
+func TestLargeRecordAfterSmallRecordsRespectsScopeCap(t *testing.T) {
+	const limit = 8192
+	const small = 40
+	for _, size := range []int64{1, limit / 2, limit - 2*entrySlotSize, limit - entrySlotSize, limit - entrySlotSize + 1, limit + 1} {
+		t.Run(strconv.FormatInt(size, 10), func(t *testing.T) {
+			r := New(Options{MaxPerScope: limit, MaxTotal: 1 << 24, Next: slog.DiscardHandler})
+			log := slog.New(r)
+			ctx, s := StartScope(t.Context(), r, ScopeMeta{})
+			for range small {
+				log.DebugContext(ctx, "x")
+			}
+			msg := strings.Repeat("z", int(size))
+			log.DebugContext(ctx, msg)
+			st := r.Stats()
+			accounted := int64(len(s.buf))*entrySlotSize + s.payloadBytes
+			if accounted > limit || accounted != s.bytes || st.BufferedBytes != accounted {
+				t.Fatalf("ring + payload = %d, scope = %d, global = %d, limit = %d", accounted, s.bytes, st.BufferedBytes, limit)
+			}
+			want := size+entrySlotSize <= limit
+			if s.count == 0 || (s.buf[(s.head+s.count-1)%len(s.buf)].rec.Message == msg) != want {
+				t.Fatalf("unexpected retention for payload of %d bytes", size)
+			}
+			if drops := uint64(small + 1 - s.count); st.RecordsDroppedPerScopeCap != drops || s.droppedInScope != drops || st.RecordsDroppedTotalCap != 0 {
+				t.Fatalf("want %d per-scope drops, got %d locally and %d globally", drops, s.droppedInScope, st.RecordsDroppedPerScopeCap)
+			}
+			s.End(ctx, 200)
+			if got := r.Stats().BufferedBytes; got != 0 {
+				t.Fatalf("after End: %d bytes still buffered", got)
+			}
+		})
+	}
+}
