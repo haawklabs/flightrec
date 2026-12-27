@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 280" role="img" aria-label="Flightrec">
+  <desc>The pilot is inspired by the Go gopher by Renee French (https://go.dev/blog/gopher, CC BY 4.0, https://creativecommons.org/licenses/by/4.0/). Flightrec adds the flying pose, goggles, scarf and orange recorder.</desc>
+  <g transform="translate(1 4)" stroke="#13273c" stroke-width="4.3" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M8 114H38M10 179H54M24 191H44M35 101H55" fill="none" stroke="#1ba9ce" stroke-width="5" />
+    <path d="M126 103C78 79 70 122 9 73L19 99 6 104C38 131 79 101 103 134Z" fill="#fc542a" />
+    <path d="M16 104Q49 121 83 104Q56 110 21 98Z" fill="#ce3721" stroke="none" />
+    <path d="M41 95L36 110M49 98L44 111" fill="none" stroke="#ffe8ad" stroke-width="4" />
+    <path d="M86 110Q49 113 28 143C16 162 36 183 67 176L141 152L150 102Z" fill="#48c7e8" />
+    <path d="M30 157Q65 166 91 136L99 161Q33 189 30 157Z" fill="#168cbb" stroke="none" />
+    <path d="M40 136C20 119 2 144 29 156Z" fill="#ffc28a" />
+    <path d="M48 162Q26 173 43 184Q50 189 61 174Z" fill="#ffc28a" />
+    <path d="M77 106Q68 132 106 153L124 138L91 93Z" fill="#fc542a" />
+    <g transform="translate(36 5) rotate(-10 130 90) scale(.82)">
+      <path d="M57 80C57 31 90 15 126 15Q185 15 189 75L189 100C189 139 162 155 119 153Q55 151 57 80Z" fill="#48c7e8" />
+      <path d="M60 87Q80 142 154 142Q128 159 82 140Q59 129 60 87Z" fill="#0c92bf" stroke="none" />
+      <path d="M57 98C28 42 62 1 117 1Q176 1 188 61Q156 35 88 65L77 105Z" fill="#874731" />
+      <path d="M65 43Q83 -1 142 11Q100 11 89 43Z" fill="#c27c44" stroke="none" />
+      <path d="M109 5Q93 24 99 48M137 5Q153 16 153 38" fill="none" stroke="#13273c" stroke-width="3" />
+      <ellipse cx="56" cy="43" rx="21" ry="21" fill="#48c7e8" />
+      <ellipse cx="56" cy="43" rx="10" ry="10" fill="#13273c" stroke="none" />
+      <ellipse cx="169" cy="32" rx="16" ry="16" fill="#48c7e8" />
+      <ellipse cx="169" cy="32" rx="7" ry="7" fill="#13273c" stroke="none" />
+      <path d="M47 65L168 57" fill="none" stroke="#13273c" stroke-width="17" />
+      <path d="M47 65L168 57" fill="none" stroke="#ffba44" stroke-width="8" />
+      <ellipse cx="63" cy="89" rx="20" ry="24" fill="#ffba44" stroke="#13273c" />
+      <ellipse cx="63" cy="89" rx="11" ry="15" fill="#c57527" stroke="#13273c" stroke-width="3" />
+      <path d="M79 75Q131 45 188 72" fill="none" stroke="#13273c" stroke-width="16" />
+      <path d="M79 75Q131 45 188 72" fill="none" stroke="#ffba44" stroke-width="7" />
+      <ellipse cx="113" cy="79" rx="32" ry="32" fill="#ffba44" />
+      <g transform="translate(113 79) scale(1.0869565217391304)">
+        <ellipse cx="0" cy="0" rx="23" ry="22" fill="#fffef6" stroke="#13273c" stroke-width="3.6" />
+        <ellipse cx="8" cy="-1" rx="8.4" ry="10.3" fill="#13273c" stroke="none" />
+        <ellipse cx="5.8" cy="-4.5" rx="3" ry="3" fill="white" stroke="none" />
+      </g>
+      <path d="M98 76q2 -10 12 -12" fill="none" stroke="#9fdef2" stroke-width="4" />
+      <ellipse cx="171" cy="79" rx="29" ry="29" fill="#ffba44" />
+      <g transform="translate(171 79) scale(0.9565217391304348)">
+        <ellipse cx="0" cy="0" rx="23" ry="22" fill="#fffef6" stroke="#13273c" stroke-width="3.6" />
+        <ellipse cx="8" cy="-1" rx="8.4" ry="10.3" fill="#13273c" stroke="none" />
+        <ellipse cx="5.8" cy="-4.5" rx="3" ry="3" fill="white" stroke="none" />
+      </g>
+      <path d="M156 76q2 -10 12 -12" fill="none" stroke="#9fdef2" stroke-width="4" />
+      <g transform="translate(146 106) scale(1.12)">
+        <rect x="-10" y="8" width="20" height="17" rx="4" fill="#fff9e8" stroke="#13273c" stroke-width="3.1" />
+        <path d="M0 12V24" fill="none" stroke="#13273c" stroke-width="2.4" />
+        <path d="M-18 8C-19 -7 18 -7 18 8C18 17 6 17 0 12C-6 17 -18 17 -18 8Z" fill="#f4bb82" stroke="#13273c" stroke-width="3" />
+        <ellipse cx="0" cy="0" rx="10" ry="6.6" fill="#13273c" stroke="none" />
+        <ellipse cx="-3" cy="-2" rx="3" ry="1.5" fill="#526479" stroke="none" />
+      </g>
+    </g>
+    <g transform="translate(136 156) rotate(-16) scale(1.02)">
+      <rect x="-64" y="-25" width="128" height="50" rx="9" fill="#fc542a" />
+      <path d="M-54 -19H53" fill="none" stroke="#ffac64" stroke-width="3" />
+      <path d="M-60 12Q-58 19 -52 19H54Q60 19 61 12V17Q60 23 53 23H-54Q-62 23 -61 15Z" fill="#c63620" stroke="none" />
+      <path d="M-45 -24V24M45 -24V24" fill="none" stroke="#13273c" stroke-width="6" />
+      <rect x="-32" y="-14" width="64" height="28" rx="5" fill="#13273c" stroke="none" />
+      <ellipse cx="-18" cy="0" rx="6" ry="6" fill="#ff693c" stroke="none" />
+      <path d="M-5 -6H20M-5 0H12M-5 6H17" fill="none" stroke="#fff9e8" stroke-width="3" />
+      <g transform="scale(-1 1)">
+        <path d="M55 -6Q64 -13 71 -5C79 6 60 20 55 10Q51 4 55 -6Z" fill="#ffc28a" />
+        <path d="M60 0L63 5" fill="none" stroke="#13273c" stroke-width="2.6" />
+      </g>
+      <g transform="scale(1 1)">
+        <path d="M55 -6Q64 -13 71 -5C79 6 60 20 55 10Q51 4 55 -6Z" fill="#ffc28a" />
+        <path d="M60 0L63 5" fill="none" stroke="#13273c" stroke-width="2.6" />
+      </g>
+    </g>
+    <g transform="translate(191 17) scale(0.85)">
+      <path d="M0 -11Q1 -1 10 0Q1 1 0 11Q-1 1 -10 0Q-1 -1 0 -11Z" fill="#ffba44" stroke="none" />
+    </g>
+    <g transform="translate(49 49) scale(0.66)">
+      <path d="M0 -11Q1 -1 10 0Q1 1 0 11Q-1 1 -10 0Q-1 -1 0 -11Z" fill="#ffba44" stroke="none" />
+    </g>
+  </g>
+  <g transform="translate(11 226) scale(0.051710629407155914)">
+    <path fill="#f0f6fc" d="M113 750V227Q113 166 139 117Q166 69 216 40Q266 11 334 11Q386 11 425 28Q464 45 493 74L389 178Q380 168 368 163Q356 159 341 159Q312 159 295 175Q279 192 279 221V750ZM7 401V262H417V401ZM469 750V22H635V750ZM711 750V262H877V750ZM794 202Q756 202 731 176Q706 150 706 112Q706 74 731 49Q756 23 794 23Q832 23 857 49Q881 74 881 112Q881 150 857 176Q832 202 794 202ZM1159 970Q1078 970 1017 943Q955 915 920 865L1021 765Q1046 794 1077 810Q1108 826 1153 826Q1207 826 1238 799Q1269 772 1269 723V598L1296 492L1272 386V262H1435V718Q1435 795 1399 851Q1363 908 1301 939Q1239 970 1159 970ZM1151 733Q1084 733 1032 702Q979 670 949 615Q920 560 920 492Q920 424 949 370Q979 316 1032 284Q1084 252 1151 252Q1199 252 1238 270Q1277 287 1301 318Q1326 349 1330 390V595Q1326 636 1301 667Q1277 699 1238 716Q1199 733 1151 733ZM1183 589Q1212 589 1234 575Q1255 562 1267 541Q1278 519 1278 492Q1278 466 1267 444Q1255 422 1234 409Q1213 396 1183 396Q1154 396 1133 409Q1111 422 1099 444Q1087 466 1087 492Q1087 517 1099 539Q1111 562 1132 575Q1154 589 1183 589ZM1828 750V474Q1828 438 1807 417Q1786 396 1753 396Q1730 396 1713 406Q1695 415 1686 433Q1676 450 1676 474L1611 443Q1611 385 1636 342Q1660 299 1703 276Q1746 252 1803 252Q1860 252 1904 276Q1947 300 1971 341Q1994 382 1994 436V750ZM1510 750V22H1676V750ZM2128 750V61H2294V750ZM2019 401V262H2402V401ZM2437 750V262H2603V750ZM2603 484 2530 424Q2555 340 2602 296Q2649 252 2727 252Q2762 252 2788 262Q2814 272 2833 292L2736 419Q2727 409 2712 403Q2698 397 2679 397Q2643 397 2623 419Q2603 441 2603 484ZM3102 761Q3021 761 2959 729Q2896 696 2861 638Q2826 580 2826 506Q2826 432 2860 375Q2895 318 2955 284Q3015 251 3090 251Q3163 251 3220 282Q3276 314 3308 369Q3340 424 3340 495Q3340 509 3339 524Q3337 539 3333 559L2906 561V451L3266 449L3192 496Q3191 455 3180 428Q3169 401 3147 387Q3125 373 3092 373Q3058 373 3032 389Q3007 405 2994 434Q2980 464 2980 506Q2980 548 2995 578Q3009 608 3036 623Q3064 639 3102 639Q3138 639 3166 627Q3194 615 3216 590L3304 678Q3268 719 3217 740Q3166 761 3102 761ZM3621 761Q3544 761 3483 728Q3421 695 3385 637Q3350 579 3350 507Q3350 433 3386 375Q3421 318 3484 284Q3546 251 3623 251Q3680 251 3728 270Q3775 289 3813 327L3707 433Q3692 416 3671 408Q3650 400 3623 400Q3593 400 3569 413Q3546 426 3532 450Q3518 474 3518 505Q3518 537 3532 561Q3546 585 3570 599Q3594 612 3623 612Q3652 612 3674 603Q3695 593 3711 575L3816 681Q3776 721 3729 741Q3681 761 3621 761Z" />
+  </g>
+</svg>

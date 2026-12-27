@@ -1,10 +1,17 @@
-# flightrec
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/media/flightrec-dark.svg">
+    <img src="docs/media/flightrec.svg" alt="flightrec" width="156">
+  </picture>
+</h1>
 
-**Debug logs for the requests that fail. One line for the ones that don't.**
+<p align="center"><strong>Debug logs for the requests that fail. One line for the ones that don't.</strong></p>
 
-[![CI](https://github.com/haawklabs/flightrec/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/haawklabs/flightrec/actions/workflows/ci.yml)
-[![Go Reference](https://pkg.go.dev/badge/github.com/haawklabs/flightrec.svg)](https://pkg.go.dev/github.com/haawklabs/flightrec)
-[![Release](https://img.shields.io/github/v/release/haawklabs/flightrec?sort=semver)](https://github.com/haawklabs/flightrec/releases)
+<p align="center">
+  <a href="https://github.com/haawklabs/flightrec/actions/workflows/ci.yml"><img src="https://github.com/haawklabs/flightrec/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="https://pkg.go.dev/github.com/haawklabs/flightrec"><img src="https://pkg.go.dev/badge/github.com/haawklabs/flightrec.svg" alt="Go Reference"></a>
+  <a href="https://github.com/haawklabs/flightrec/releases"><img src="https://img.shields.io/github/v/release/haawklabs/flightrec" alt="Release"></a>
+</p>
 
 Wrap your Go `log/slog` handler to buffer debug and info records per request. Warnings and errors go straight to your sink. A failed request also writes its buffered history. Set `SlowAfter` to capture slow requests too. The core uses only the standard library.
 
@@ -266,6 +273,8 @@ See [CONTRIBUTING.md](.github/CONTRIBUTING.md). To report a vulnerability, follo
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
 Apache-2.0. See [LICENSE](LICENSE).
+
+The Flightrec pilot is inspired by the [Go gopher](https://go.dev/blog/gopher) by Renee French ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)).
 
 <p align="center">
   <a href="https://github.com/haawklabs">

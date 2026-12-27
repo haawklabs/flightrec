@@ -1,6 +1,8 @@
 # Diagram and walkthrough sources
 
-The SVGs in `docs/media` are generated; edit these files, not the SVGs.
+The diagrams and animations in `docs/media` are generated. Edit their sources here.
+
+The Flightrec logos are standalone SVGs. [Light](../flightrec.svg) and [dark](../flightrec-dark.svg) use the same pilot with different lettering colors. The [offline playground](../../playground/index.html) embeds the first SVG group so it works as a single file. Keep that group in sync when editing the pilot.
 
 - `kit.py`: shared style (dark grid, panels, pills, icons, flowing arrows). Animations are CSS only, so they play inside an `<img>` on GitHub.
 - `diagrams.py`: the four architecture diagrams.
