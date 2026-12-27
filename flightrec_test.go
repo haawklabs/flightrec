@@ -1408,10 +1408,8 @@ func TestTriggeredScopeIsNotRetained(t *testing.T) {
 func TestRetentionConcurrent(t *testing.T) {
 	rec, log, _ := newRetainRecorder(t, flightrec.Options{Retain: time.Minute, MaxRetained: 64 << 10})
 	var wg sync.WaitGroup
-	for g := 0; g < 16; g++ {
-		wg.Add(1)
-		go func(g int) {
-			defer wg.Done()
+	for range 16 {
+		wg.Go(func() {
 			for i := 0; i < 200; i++ {
 				id := fmt.Sprintf("trace-%d", i%20)
 				healthyRequest(rec, log, id, "a", "b")
@@ -1420,7 +1418,7 @@ func TestRetentionConcurrent(t *testing.T) {
 				}
 				_ = rec.Stats()
 			}
-		}(g)
+		})
 	}
 	wg.Wait()
 	st := rec.Stats()

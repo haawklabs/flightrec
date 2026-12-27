@@ -1238,3 +1238,25 @@ func TestLogAttrsAndRingGrowth(t *testing.T) {
 		t.Fatal(st)
 	}
 }
+
+func TestWrappedRingOrder(t *testing.T) {
+	// Start at the last slot so both the partial drain and full growth wrap.
+	for _, count := range []int{2, 3} {
+		s := Scope{buf: make([]bufferedEntry, 3), head: 2, count: count}
+		for i := range count {
+			s.buf[(s.head+i)%len(s.buf)].size = int64(i + 1)
+		}
+		if count == len(s.buf) && !s.tryGrowRingLocked(1, DefaultMaxPerScope) {
+			t.Fatal("could not grow wrapped ring")
+		}
+		entries, _ := s.drainAndReleasePoolLocked()
+		if len(entries) != count {
+			t.Fatalf("got %d entries, want %d", len(entries), count)
+		}
+		for i, entry := range entries {
+			if entry.size != int64(i+1) {
+				t.Fatalf("count %d, entry %d: size %d", count, i, entry.size)
+			}
+		}
+	}
+}

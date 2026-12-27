@@ -539,17 +539,7 @@ func (r *Recorder) buildOutputRecord(rec slog.Record, traceID, spanID, flushReas
 		return out
 	}
 
-	var recAttrs []slog.Attr
-	if n := rec.NumAttrs(); n > 0 {
-		raw := make([]slog.Attr, 0, n)
-		rec.Attrs(func(a slog.Attr) bool {
-			raw = append(raw, a)
-			return true
-		})
-		recAttrs = cleanAttrs(raw)
-	}
-
-	inner := recAttrs
+	inner := cleanRecordAttrs(rec)
 	for i := len(r.frames) - 1; i >= 0; i-- {
 		f := r.frames[i]
 		if len(f.attrs) == 0 && len(inner) == 0 {
@@ -591,16 +581,17 @@ func cloneAndSizeRecord(rec slog.Record) (slog.Record, int64) {
 		return rec.Clone(), sz
 	}
 	out := slog.NewRecord(rec.Time, rec.Level, rec.Message, rec.PC)
-	raw := make([]slog.Attr, 0, rec.NumAttrs())
+	out.AddAttrs(cleanRecordAttrs(rec)...)
+	return out, estimateRecordPayloadSize(&out)
+}
+
+func cleanRecordAttrs(rec slog.Record) []slog.Attr {
+	attrs := make([]slog.Attr, 0, rec.NumAttrs())
 	rec.Attrs(func(a slog.Attr) bool {
-		raw = append(raw, a)
+		attrs = appendCleanAttr(attrs, a)
 		return true
 	})
-	cleaned := cleanAttrs(raw)
-	if len(cleaned) > 0 {
-		out.AddAttrs(cleaned...)
-	}
-	return out, estimateRecordPayloadSize(&out)
+	return attrs
 }
 
 func cleanAttrs(attrs []slog.Attr) []slog.Attr {
@@ -609,24 +600,27 @@ func cleanAttrs(attrs []slog.Attr) []slog.Attr {
 	}
 	out := make([]slog.Attr, 0, len(attrs))
 	for _, a := range attrs {
-		a.Value = a.Value.Resolve()
-		if a.Equal(slog.Attr{}) {
-			continue
-		}
-		if a.Value.Kind() == slog.KindGroup {
-			sub := cleanAttrs(a.Value.Group())
-			if len(sub) == 0 {
-				continue
-			}
-			if a.Key == "" {
-				out = append(out, sub...)
-				continue
-			}
-			a.Value = slog.GroupValue(sub...)
-		}
-		out = append(out, a)
+		out = appendCleanAttr(out, a)
 	}
 	return out
+}
+
+func appendCleanAttr(out []slog.Attr, a slog.Attr) []slog.Attr {
+	a.Value = a.Value.Resolve()
+	if a.Equal(slog.Attr{}) {
+		return out
+	}
+	if a.Value.Kind() == slog.KindGroup {
+		sub := cleanAttrs(a.Value.Group())
+		if len(sub) == 0 {
+			return out
+		}
+		if a.Key == "" {
+			return append(out, sub...)
+		}
+		a.Value = slog.GroupValue(sub...)
+	}
+	return append(out, a)
 }
 
 func estimateRecordPayloadSize(rec *slog.Record) int64 {

@@ -38,14 +38,6 @@ type ClientOption interface {
 // first option is added.
 type clientConfig struct{}
 
-func newClientConfig(opts []ClientOption) clientConfig {
-	var cfg clientConfig
-	for _, o := range opts {
-		o.applyClient(&cfg)
-	}
-	return cfg
-}
-
 // UnaryServerInterceptor returns a grpc.UnaryServerInterceptor that opens a
 // flightrec Scope for each unary RPC, takes the trace ID from the context's
 // OpenTelemetry trace or, with Options.TrustRequestTraceIDs, from incoming gRPC
@@ -128,8 +120,7 @@ func StreamServerInterceptor(rec *flightrec.Recorder) grpc.StreamServerIntercept
 // ignored and counted in Stats.MarkersRejected (see flightrec.ReceiveMarker).
 //
 // Only use it on connections to services you operate.
-func UnaryClientInterceptor(opts ...ClientOption) grpc.UnaryClientInterceptor {
-	_ = newClientConfig(opts)
+func UnaryClientInterceptor(_ ...ClientOption) grpc.UnaryClientInterceptor {
 	return func(
 		ctx context.Context,
 		method string,
@@ -152,8 +143,7 @@ func UnaryClientInterceptor(opts ...ClientOption) grpc.UnaryClientInterceptor {
 // (io.EOF on success), or after the single response of a client-streaming
 // RPC. A stream the caller stops reading early, or cancels, never applies the
 // trailer.
-func StreamClientInterceptor(opts ...ClientOption) grpc.StreamClientInterceptor {
-	_ = newClientConfig(opts)
+func StreamClientInterceptor(_ ...ClientOption) grpc.StreamClientInterceptor {
 	return func(
 		ctx context.Context,
 		desc *grpc.StreamDesc,
