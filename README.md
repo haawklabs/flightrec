@@ -85,7 +85,7 @@ Buffering is bounded. Older records can be evicted under pressure. Keep audit lo
 | --- | --- |
 | Keep a request that returned 200 | [Explicit flush](docs/quickstart.md#keep-requests-that-succeed-but-are-wrong) |
 | Capture a hanging request or handle a slow sink | [In-flight writes](docs/reference.md#requests-that-hang) · [Async output](docs/reference.md#slow-log-destinations) |
-| Record work outside HTTP | [Background jobs](examples/worker) · [gRPC](grpcflightrec) |
+| Record work outside HTTP | [Keep job logs on error or panic](docs/quickstart.md#background-jobs-and-queue-consumers) · [Runnable worker](examples/worker) · [gRPC](grpcflightrec) |
 | Follow a failure across services | [Cross-service logs](docs/cross-service.md) · [OpenTelemetry](otelflightrec) |
 | Recover logs after a crash | [Crash recovery](docs/crash-recovery.md) |
 | Monitor memory and drops | [Prometheus and Grafana](docs/reference.md#prometheus-and-grafana) |

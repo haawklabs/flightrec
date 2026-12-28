@@ -5,6 +5,7 @@ All notable changes to `flightrec` are documented in this file. This project adh
 ## [Unreleased]
 
 ### Fixed
+- The background worker example keeps debug logs when a job returns an error or panics, even if the job did not log an error.
 - `otelflightrec` now releases empty ring slots when a large span would exceed `MaxBytesPerTrace` and counts an oversized root only once in `flightrec.dropped_spans`.
 
 ## [v0.12.0] - 2026-12-27

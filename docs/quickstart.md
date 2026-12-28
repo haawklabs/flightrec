@@ -105,7 +105,7 @@ Call `Flush` before the request scope ends. After a healthy request ends, its bu
 
 ## Background jobs and queue consumers
 
-Logs outside a request go straight to your handler. To buffer a unit of work, open a scope around it.
+Logs outside a request go straight to your handler. Open a scope around each job and trigger it on a returned error or panic; success needs only a summary. An earlier error log already triggers the scope, and its reason is kept.
 
 ```go
 func processJob(ctx context.Context, rec *flightrec.Recorder, jobID string) (err error) {
@@ -114,12 +114,15 @@ func processJob(ctx context.Context, rec *flightrec.Recorder, jobID string) (err
 		Method:  "JOB",
 		Path:    "sync-invoices",
 	})
+	defer scope.End(ctx, 0) // Jobs have no HTTP status.
 	defer func() {
-		status := 200
-		if err != nil {
-			status = 500 // 500 or above keeps the buffer
+		if p := recover(); p != nil {
+			scope.Trigger("panic")
+			panic(p)
 		}
-		scope.End(ctx, status)
+		if err != nil {
+			scope.Trigger("job_error")
+		}
 	}()
 
 	slog.DebugContext(ctx, "fetched invoice batch", "size", 250)
