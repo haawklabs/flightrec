@@ -92,6 +92,15 @@ class Policy(unittest.TestCase):
                 policy.main(True, NOW)
             self.assertEqual([c.args[0] for c in check.call_args_list], [1, 2])
 
+    def test_triage_preserves_deadline(self):
+        pr = sample(labels=[policy.WAIT])
+        refs = pr["closingIssuesReferences"]["nodes"]
+        refs.append(dict(refs[0], number=43))
+        self.assertEqual(self.run_check(pr, [warning(49)]),
+                         [call("issues/12/labels", "-f", "labels[]=needs-triage")])
+        refs.pop()
+        self.assertEqual(self.run_check(pr, [warning(49)])[-1].args[-1], "state=closed")
+
     def test_resolution(self):
         for pr in (sample(7, labels=[policy.WAIT]), sample(labels=[policy.WAIT, policy.OVERRIDE])):
             writes = self.run_check(pr, [warning()])

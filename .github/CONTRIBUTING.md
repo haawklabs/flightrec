@@ -22,7 +22,7 @@ Link one open Flightrec issue in your PR description with `Closes #123`. GitHubâ
 - **Assigned to someone else.** We close the PR immediately unless a maintainer has approved collaboration. Ask on the issue first.
 - **Bot accounts.** Unsolicited bot PRs are closed immediately. The projectâ€™s Dependabot updates and PRs from [maintainers](../MAINTAINERS.md) are exempt.
 
-Maintainers may decline suspicious requests. Multiple linked issues, closed or external issues, and bursts of submissions get `needs-triage` for human review. Three or more open PRs from one contributor in 24 hours count as a burst. Activity alone never causes closure.
+Maintainers may decline suspicious requests. Multiple linked issues, closed or external issues, and bursts of submissions get `needs-triage` for human review. Three or more open PRs from one contributor in 24 hours count as a burst. Activity alone never causes closure. Ambiguous links suspend automatic closure while preserving any original reminder deadline.
 
 The check covers new PRs to `main`, including drafts. It runs on PR and issue changes and hourly. Maintainers can apply `assignment-exempt` to a PR before reopening it to allow an exception.
 

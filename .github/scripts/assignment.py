@@ -112,6 +112,8 @@ def reconcile(number, maintainers, bursts, now, apply):
     issue = f"issues/{number}"
     if (burst or action == "review") and REVIEW not in labels and action not in CLOSE:
         api(issue + "/labels", "-f", "labels[]=" + REVIEW)
+    if action == "review":
+        return  # Pause enforcement without resetting the reminder timestamp.
     if action == "wait":
         if WAIT not in labels:
             api(issue + "/labels", "-f", "labels[]=" + WAIT)
