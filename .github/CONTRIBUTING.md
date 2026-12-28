@@ -10,6 +10,14 @@ Thanks for your interest in improving flightrec. This guide covers how to propos
 
 Issues labeled [`good first issue`](https://github.com/haawklabs/flightrec/labels/good%20first%20issue) are a good place to start.
 
+## Request an assignment
+
+1. Find an open issue or create one if the change has no issue yet.
+2. Leave a comment asking to work on it. A short note is enough, such as “Could you assign this to me? I’d like to add a regression test and fix the status handling.”
+3. **Wait for a maintainer to assign the issue to you before opening a pull request.** A comment alone does not reserve the issue.
+
+Bot accounts may not open pull requests. Maintainers may decline assignment requests or close pull requests if the account shows signs of spam or automated activity.
+
 ## Ground rules
 
 1. **One promise.** Full debug detail for failed requests, one line for healthy ones. Features that do not serve it wait for a later version.
