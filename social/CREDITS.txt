@@ -1,0 +1,2 @@
+The pilot is inspired by the Go gopher by Renee French (https://go.dev/blog/gopher, CC BY 4.0, https://creativecommons.org/licenses/by/4.0/). Flightrec adds the flying pose, goggles, scarf and orange recorder.
+Lettering set in Outfit.
