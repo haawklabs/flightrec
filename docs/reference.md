@@ -14,7 +14,7 @@ Options, trace ID rules, log attributes, flush reasons and limits. The API itsel
 | `FlushOnStatus` | off | Keeps requests when this function selects a response status below 500 (see below) |
 | `DisableHealthySummary` | `false` | Turns off the summary line for healthy requests |
 
-Set both levels explicitly, as in the quick start. Outside a scope, records are delegated to `Next.Enabled` and `Next.Handle` unchanged; inside a scope, flushed records bypass `Next`'s level so debug detail for failed requests is never lost (see [Level Filtering](https://pkg.go.dev/github.com/haawklabs/flightrec#hdr-Level_Filtering)).
+Both levels are optional. The [full quickstart](quickstart.md#add-it-to-a-service) shows how to set them explicitly. Outside a scope, records are delegated to `Next.Enabled` and `Next.Handle` unchanged; inside a scope, flushed records bypass `Next`'s level so debug detail for failed requests is never lost (see [Level Filtering](https://pkg.go.dev/github.com/haawklabs/flightrec#hdr-Level_Filtering)).
 
 For a hot path that does not need the caller file and line, use
 `rec.LogAttrs(ctx, slog.LevelDebug, "loaded cart", slog.Int("items", 3))`.
@@ -155,6 +155,27 @@ labels.
 | Another service, or another scope in this process, kept its logs for the same trace (`StartNotifier`, `Retain`) | `remote:<reason>` |
 | The code called `Recorder.FlushTrace(ctx, traceID, reason)` | the reason given |
 | The process was killed while the request was in flight, and the next start recovered it (`StartJournal`) | `crash_recovery` |
+
+## Inspect a trace locally
+
+From a Flightrec repository checkout, reconstruct one trace from newline-delimited `slog` JSON.
+The error may arrive first, so the command orders events by their original
+timestamps. It reads stdin and never contacts a service.
+
+```sh
+go install ./cmd/flightrec
+flightrec req-1042 < service.jsonl
+flightrec -replay req-1042 < service.jsonl > ordered.jsonl
+```
+
+Use the canonical `flightrec.trace_id`, not a `flightrec.request_id` alias.
+Duplicate trace IDs or timestamps within a record are rejected. Include the Go binary directory in `PATH` or
+use `go run ./cmd/flightrec` in place of `flightrec`. The default view shows
+elapsed time, level, message and flush reason. Replay writes the full JSON
+records with pauses capped at one second per gap. It does not resend requests.
+The input needs RFC3339 timestamps on matching records. Ties keep input order.
+Limits are 1 MiB per line and 10,000 events or 8 MiB per selected trace.
+Treat replay output as sensitive.
 
 ## Limits
 

@@ -12,11 +12,19 @@ Look for `Failed trace check:   PASS`. The demo checks a failed request's 20 deb
 
 ## Install
 
-```bash
+Flightrec requires Go 1.26 or later. Run this in the directory containing your project's `go.mod` on macOS, Linux or Windows.
+
+```sh
 go get github.com/haawklabs/flightrec
 ```
 
-Requires Go 1.26 or later.
+**macOS with [Homebrew](https://formulae.brew.sh/formula/go)**
+
+If you don't have Go yet, install it before running `go get`.
+
+```sh
+brew install go
+```
 
 ## Add it to a service
 
