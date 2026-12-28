@@ -100,11 +100,12 @@ def sync_issue(issue, apply):
             api(f"issues/{number}/labels/{ASSIGNED}", "-X", "DELETE")
 
 
-def notice(number):
+def notices(number):
     comments = pages(f"issues/{number}/comments?per_page=100")
-    return next((c for c in reversed(comments)
-                 if c["user"] and c["user"]["id"] == 41898282  # github-actions[bot]
-                 and c["body"].startswith(MARKER)), None)
+    # GitHub returns comments oldest first. Duplicate reminders cannot extend grace.
+    return [c for c in comments
+            if c["user"] and c["user"]["id"] == 41898282  # github-actions[bot]
+            and c["body"].startswith(MARKER)]
 
 
 def reconcile(number, maintainers, bursts, now, apply):
@@ -116,9 +117,9 @@ def reconcile(number, maintainers, bursts, now, apply):
     author = pr["author"]
     burst = (author and author["__typename"] == "User" and author["databaseId"] in bursts
              and author["login"].lower() not in maintainers and OVERRIDE not in labels)
-    prior = notice(number) if action not in CLOSE else None
+    prior = notices(number) if action not in CLOSE else []
     if action == "wait" and prior:
-        if now - datetime.fromisoformat(prior["created_at"]) >= timedelta(hours=48):
+        if now - datetime.fromisoformat(prior[0]["created_at"]) >= timedelta(hours=48):
             action = "expired"
     print(f"#{number} {action}" + (" (burst)" if burst else ""))
     if not apply:
@@ -142,8 +143,8 @@ def reconcile(number, maintainers, bursts, now, apply):
         if read_pr(number) == pr:
             api(f"pulls/{number}", "-X", "PATCH", "-f", "state=closed")
         return
-    if prior:
-        api(f"issues/comments/{prior['id']}", "-X", "PATCH", "-f",
+    for comment in prior:
+        api(f"issues/comments/{comment['id']}", "-X", "PATCH", "-f",
             "body=The assignment timer is no longer active. Thanks for contributing!")
     if WAIT in labels:
         api(issue + "/labels/" + WAIT, "-X", "DELETE")

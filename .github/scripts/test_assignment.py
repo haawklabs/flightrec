@@ -93,7 +93,12 @@ class Policy(unittest.TestCase):
         self.assertEqual(self.run_check(pr, [warning(user=7)]), reminder)
         # Reopening a still-unassigned PR keeps the original reminder.
         self.assertEqual(self.run_check(sample(), [warning()])[-1].args[-1], "state=closed")
-        self.assertEqual(self.run_check(pr, [warning(), warning(2)]), [])
+
+    def test_duplicate_warnings(self):
+        comments = [warning(), dict(warning(2), id=56)]
+        self.assertEqual(self.run_check(sample(), comments)[-1].args[-1], "state=closed")
+        self.assertEqual([c.args[0] for c in self.run_check(sample(7), comments)],
+                         ["issues/comments/55", "issues/comments/56"])
 
     def test_removed_label_keeps_original_deadline(self):
         self.assertEqual(self.run_check(sample(), [warning(12)]),
