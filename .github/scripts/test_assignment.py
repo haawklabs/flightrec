@@ -21,7 +21,7 @@ def sample(*owners, labels=()):
     return {"state": "OPEN", "baseRefName": "main", "createdAt": START, "headRefOid": "abc",
             "author": {"login": "guest", "__typename": "User", "databaseId": 7},
             "labels": connection(*({"name": label} for label in labels)),
-            "timelineItems": connection(), "closingIssuesReferences": connection(issue)}
+            "closingIssuesReferences": connection(issue)}
 
 
 def warning(hours=48, user=41898282):
@@ -36,6 +36,23 @@ class Policy(unittest.TestCase):
                 patch.object(policy, "api") as write:
             policy.reconcile(12, {"maintainer"}, bursts, NOW, apply)
             return write.call_args_list
+
+    def test_issue_badge(self):
+        empty = {"number": 42, "state": "open", "labels": [], "assignees": []}
+        claimed = dict(empty, assignees=[{"id": 7}, {"id": 8}])
+        labeled = dict(claimed, labels=[{"name": "assigned"}, {"name": "bug"}])
+        with patch.object(policy, "api") as write:
+            policy.sync_issue(empty, True)
+            policy.sync_issue(dict(claimed, pull_request={}), True)
+            policy.sync_issue(dict(claimed, state="closed"), True)
+            policy.sync_issue(claimed, False)
+            policy.sync_issue(dict(labeled, assignees=[{"id": 8}]), True)
+            write.assert_not_called()
+            policy.sync_issue(claimed, True)
+            policy.sync_issue(dict(labeled, assignees=[]), True)
+            self.assertEqual(write.call_args_list, [
+                call("issues/42/labels", "-f", "labels[]=assigned"),
+                call("issues/42/labels/assigned", "-X", "DELETE")])
 
     def test_ownership(self):
         self.assertEqual(self.run_check(sample(8, 7)), [])
@@ -74,8 +91,8 @@ class Policy(unittest.TestCase):
         self.assertEqual(self.run_check(pr, [warning()])[-1].args[-1], "state=closed")
         reminder = [call("issues/12/comments", "-f", "body=" + policy.NOTICE)]
         self.assertEqual(self.run_check(pr, [warning(user=7)]), reminder)
-        pr["timelineItems"] = connection({"createdAt": "2026-01-04T00:00:00Z"})
-        self.assertEqual(self.run_check(pr, [warning()]), reminder)
+        # Reopening a still-unassigned PR keeps the original reminder.
+        self.assertEqual(self.run_check(sample(), [warning()])[-1].args[-1], "state=closed")
         self.assertEqual(self.run_check(pr, [warning(), warning(2)]), [])
 
     def test_removed_label_keeps_original_deadline(self):
@@ -86,7 +103,7 @@ class Policy(unittest.TestCase):
 
     def test_api_failure_does_not_skip_remaining_prs(self):
         rows = [{"number": n, "created_at": NOW.isoformat(), "user": None} for n in (1, 2)]
-        with patch.object(policy, "pages", return_value=rows), \
+        with patch.object(policy, "pages", side_effect=[rows, []]), \
                 patch.object(policy, "reconcile", side_effect=[subprocess.CalledProcessError(1, "gh"), None]) as check:
             with self.assertRaisesRegex(RuntimeError, r"PRs \[1\]"):
                 policy.main(True, NOW)
@@ -123,7 +140,7 @@ class Policy(unittest.TestCase):
                          [call("issues/12/labels", "-f", "labels[]=needs-triage")])
         recent = datetime.now(timezone.utc).isoformat()
         rows = [{"number": n, "created_at": recent if n else START, "user": {"id": 7}} for n in range(4)]
-        with patch.object(policy, "api", return_value=[rows[:2], rows[2:]]), \
+        with patch.object(policy, "api", side_effect=[[rows[:2], rows[2:]], [[]]]), \
                 patch.object(policy, "reconcile") as check:
             policy.main(False, NOW)
             self.assertEqual([(c.args[0], c.args[2]) for c in check.call_args_list],

@@ -16,9 +16,11 @@ Issues labeled [`good first issue`](https://github.com/haawklabs/flightrec/label
 2. Leave a comment asking to work on it. A short note is enough, such as “Could you assign this to me? I’d like to add a regression test and fix the status handling.”
 3. **Wait for a maintainer to assign the issue to you before opening a pull request.** A comment alone does not reserve the issue.
 
-Link one open Flightrec issue in your PR description with `Closes #123`. GitHub’s issue assignees determine ownership. An issue label alone does not reserve the work.
+[Browse unassigned issues](https://github.com/haawklabs/flightrec/issues?q=is%3Aissue+is%3Aopen+no%3Aassignee). On open issues, the `assigned` label appears when someone is assigned and disappears when the last assignee leaves. Check GitHub’s **Assignees** field if the label is out of date.
 
-- **Missing link or assignment.** We label the PR `needs-assignment` and leave a reminder. You have 48 hours from that comment to get assigned. After that, the next check may close the PR. You can reopen it once assigned.
+Link one open Flightrec issue in your PR description with `Closes #123`.
+
+- **Missing link or assignment.** We label the PR `needs-assignment` and leave a reminder. You have 48 hours from that comment to get assigned. After that, the next check may close the PR. You can reopen it once assigned. Reopening alone does not restart the clock.
 - **Assigned to someone else.** We close the PR immediately unless a maintainer has approved collaboration. Ask on the issue first.
 - **Bot accounts.** Unsolicited bot PRs are closed immediately. The project’s Dependabot updates and PRs from [maintainers](../MAINTAINERS.md) are exempt.
 

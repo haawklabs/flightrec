@@ -9,6 +9,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 REPO = "haawklabs/flightrec"
+ASSIGNED = "assigned"
 WAIT = "needs-assignment"
 OVERRIDE = "assignment-exempt"
 REVIEW = "needs-triage"
@@ -27,10 +28,9 @@ QUERY = """
 query($number:Int!) {
   repository(owner:"haawklabs",name:"flightrec") {
     pullRequest(number:$number) {
-      state baseRefName headRefOid createdAt
+      state baseRefName headRefOid
       author { login __typename ... on Bot { databaseId } ... on User { databaseId } }
       labels(first:100) { nodes {name} pageInfo {hasNextPage} }
-      timelineItems(last:1,itemTypes:[REOPENED_EVENT]) {nodes {... on ReopenedEvent {createdAt}}}
       closingIssuesReferences(first:2) {
         nodes {
           number state repository {nameWithOwner}
@@ -84,13 +84,27 @@ def decision(pr, maintainers):
     return "taken" if ids else "wait"
 
 
-def notice(number, pr):
-    reopened = pr["timelineItems"]["nodes"]
-    since = reopened[0]["createdAt"] if reopened else pr["createdAt"]
+def sync_issue(issue, apply):
+    # This badge is informational. Only GitHub assignees determine ownership.
+    if "pull_request" in issue or issue["state"] != "open":
+        return
+    assigned = bool(issue["assignees"])
+    if assigned == any(label["name"] == ASSIGNED for label in issue["labels"]):
+        return
+    number = issue["number"]
+    print(f"#{number} assigned={assigned}")
+    if apply:
+        if assigned:
+            api(f"issues/{number}/labels", "-f", "labels[]=" + ASSIGNED)
+        else:
+            api(f"issues/{number}/labels/{ASSIGNED}", "-X", "DELETE")
+
+
+def notice(number):
     comments = pages(f"issues/{number}/comments?per_page=100")
     return next((c for c in reversed(comments)
                  if c["user"] and c["user"]["id"] == 41898282  # github-actions[bot]
-                 and c["body"].startswith(MARKER) and c["created_at"] >= since), None)
+                 and c["body"].startswith(MARKER)), None)
 
 
 def reconcile(number, maintainers, bursts, now, apply):
@@ -102,7 +116,7 @@ def reconcile(number, maintainers, bursts, now, apply):
     author = pr["author"]
     burst = (author and author["__typename"] == "User" and author["databaseId"] in bursts
              and author["login"].lower() not in maintainers and OVERRIDE not in labels)
-    prior = notice(number, pr) if action not in CLOSE else None
+    prior = notice(number) if action not in CLOSE else None
     if action == "wait" and prior:
         if now - datetime.fromisoformat(prior["created_at"]) >= timedelta(hours=48):
             action = "expired"
@@ -153,8 +167,14 @@ def main(apply, since=None):
         except (subprocess.CalledProcessError, ValueError, KeyError, TypeError) as error:
             failures.append(pr["number"])
             print(f"#{pr['number']} check failed ({type(error).__name__})")
+    for issue in pages("issues?state=open&per_page=100"):
+        try:
+            sync_issue(issue, apply)
+        except (subprocess.CalledProcessError, ValueError, KeyError, TypeError) as error:
+            failures.append(issue["number"])
+            print(f"#{issue['number']} label sync failed ({type(error).__name__})")
     if failures:
-        raise RuntimeError(f"Could not reconcile PRs {failures}")
+        raise RuntimeError(f"Could not reconcile issues or PRs {failures}")
 
 
 if __name__ == "__main__":
