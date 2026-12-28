@@ -2,6 +2,7 @@
 
 <!-- Two or three sentences for a user of the library: what changes and why. -->
 
+<!-- Bot accounts may not open pull requests. Link the issue a maintainer assigned to you. -->
 Closes #
 
 ## How it was tested
@@ -14,6 +15,7 @@ Closes #
 
 ## Checklist
 
+- [ ] I requested the issue in a comment and a maintainer assigned it to me before I opened this PR.
 - [ ] The PR title is a Conventional Commit, for example `fix(core): keep evicted scopes evictable`
 - [ ] Tests cover the change
 - [ ] Documentation and examples are updated

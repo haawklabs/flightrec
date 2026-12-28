@@ -2,6 +2,10 @@ name: Feature request
 description: Propose a new capability or a change in behavior.
 labels: [feature, needs-triage]
 body:
+  - type: markdown
+    attributes:
+      value: |
+        Want to work on this issue? After submitting it, ask in a comment and wait for a maintainer to assign it to you before opening a pull request.
   - type: textarea
     id: problem
     attributes:
