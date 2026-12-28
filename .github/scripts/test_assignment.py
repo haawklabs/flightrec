@@ -1,5 +1,6 @@
 """Offline fixtures for the issue assignment workflow."""
 
+import subprocess
 import unittest
 from datetime import datetime, timedelta, timezone
 from unittest.mock import call, patch
@@ -76,6 +77,20 @@ class Policy(unittest.TestCase):
         pr["timelineItems"] = connection({"createdAt": "2026-01-04T00:00:00Z"})
         self.assertEqual(self.run_check(pr, [warning()]), reminder)
         self.assertEqual(self.run_check(pr, [warning(), warning(2)]), [])
+
+    def test_removed_label_keeps_original_deadline(self):
+        self.assertEqual(self.run_check(sample(), [warning(12)]),
+                         [call("issues/12/labels", "-f", "labels[]=needs-assignment")])
+        self.assertEqual(self.run_check(sample(), [warning(49)])[-1].args[-1], "state=closed")
+        self.assertEqual(self.run_check(sample(7), [warning()])[0].args[0], "issues/comments/55")
+
+    def test_api_failure_does_not_skip_remaining_prs(self):
+        rows = [{"number": n, "created_at": NOW.isoformat(), "user": None} for n in (1, 2)]
+        with patch.object(policy, "pages", return_value=rows), \
+                patch.object(policy, "reconcile", side_effect=[subprocess.CalledProcessError(1, "gh"), None]) as check:
+            with self.assertRaisesRegex(RuntimeError, r"PRs \[1\]"):
+                policy.main(True, NOW)
+            self.assertEqual([c.args[0] for c in check.call_args_list], [1, 2])
 
     def test_resolution(self):
         for pr in (sample(7, labels=[policy.WAIT]), sample(labels=[policy.WAIT, policy.OVERRIDE])):

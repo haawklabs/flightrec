@@ -102,7 +102,7 @@ def reconcile(number, maintainers, bursts, now, apply):
     author = pr["author"]
     burst = (author and author["__typename"] == "User" and author["databaseId"] in bursts
              and author["login"].lower() not in maintainers and OVERRIDE not in labels)
-    prior = notice(number, pr) if WAIT in labels else None
+    prior = notice(number, pr) if action not in CLOSE else None
     if action == "wait" and prior:
         if now - datetime.fromisoformat(prior["created_at"]) >= timedelta(hours=48):
             action = "expired"
@@ -126,10 +126,10 @@ def reconcile(number, maintainers, bursts, now, apply):
         if read_pr(number) == pr:
             api(f"pulls/{number}", "-X", "PATCH", "-f", "state=closed")
         return
+    if prior:
+        api(f"issues/comments/{prior['id']}", "-X", "PATCH", "-f",
+            "body=The assignment timer is no longer active. Thanks for contributing!")
     if WAIT in labels:
-        if prior:
-            api(f"issues/comments/{prior['id']}", "-X", "PATCH", "-f",
-                "body=The assignment timer is no longer active. Thanks for contributing!")
         api(issue + "/labels/" + WAIT, "-X", "DELETE")
 
 
@@ -144,8 +144,15 @@ def main(apply, since=None):
     recent = Counter(p["user"]["id"] for p in pulls if p["user"] and
                      now - datetime.fromisoformat(p["created_at"]) < timedelta(days=1))
     bursts = {uid for uid, count in recent.items() if count >= 3}
+    failures = []
     for pr in pulls:
-        reconcile(pr["number"], maintainers, bursts, now, apply)
+        try:
+            reconcile(pr["number"], maintainers, bursts, now, apply)
+        except (subprocess.CalledProcessError, ValueError, KeyError, TypeError) as error:
+            failures.append(pr["number"])
+            print(f"#{pr['number']} check failed ({type(error).__name__})")
+    if failures:
+        raise RuntimeError(f"Could not reconcile PRs {failures}")
 
 
 if __name__ == "__main__":
