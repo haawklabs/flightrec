@@ -16,7 +16,17 @@ Issues labeled [`good first issue`](https://github.com/haawklabs/flightrec/label
 2. Leave a comment asking to work on it. A short note is enough, such as “Could you assign this to me? I’d like to add a regression test and fix the status handling.”
 3. **Wait for a maintainer to assign the issue to you before opening a pull request.** A comment alone does not reserve the issue.
 
-Bot accounts may not open pull requests. Maintainers may decline assignment requests or close pull requests if the account shows signs of spam or automated activity.
+[Browse unassigned issues](https://github.com/haawklabs/flightrec/issues?q=is%3Aissue+is%3Aopen+no%3Aassignee). On open issues, the `assigned` label appears when someone is assigned and disappears when the last assignee leaves. Check GitHub’s **Assignees** field if the label is out of date.
+
+Link one open Flightrec issue in your PR description with `Closes #123`.
+
+- **Missing link or assignment.** We label the PR `needs-assignment` and leave a reminder. You have 48 hours from that comment to get assigned. After that, the next check may close the PR. You can reopen it once assigned. Reopening alone does not restart the clock.
+- **Assigned to someone else.** We close the PR immediately unless a maintainer has approved collaboration. Ask on the issue first.
+- **Bot accounts.** Unsolicited bot PRs are closed immediately. The project’s Dependabot updates and PRs from [maintainers](../MAINTAINERS.md) are exempt.
+
+Maintainers may decline suspicious requests. Multiple linked issues, closed or external issues, and bursts of submissions get `needs-triage` for human review. Three or more open PRs from one contributor in 24 hours count as a burst. Activity alone never causes closure. Ambiguous links suspend automatic closure while preserving any original reminder deadline.
+
+The check covers new PRs to `main`, including drafts. It runs on PR and issue changes and hourly. Maintainers can apply `assignment-exempt` to a PR before reopening it to allow an exception.
 
 ## Ground rules
 

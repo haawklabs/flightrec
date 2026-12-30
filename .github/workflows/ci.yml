@@ -122,6 +122,8 @@ jobs:
       - run: make tidy
       - name: Check demo version pins
         run: python3 .github/scripts/demo_pins.py --check
+      - name: Test contribution policy offline
+        run: python3 -m unittest discover -s .github/scripts -p test_assignment.py
       - name: Test retry decisions offline
         run: bash .github/tests/rerun.sh
 

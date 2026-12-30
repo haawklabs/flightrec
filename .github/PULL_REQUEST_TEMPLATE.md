@@ -2,7 +2,7 @@
 
 <!-- Two or three sentences for a user of the library: what changes and why. -->
 
-<!-- Bot accounts may not open pull requests. Link the issue a maintainer assigned to you. -->
+<!-- Link one open Flightrec issue assigned to you. Unsolicited bot PRs are closed. -->
 Closes #
 
 ## How it was tested

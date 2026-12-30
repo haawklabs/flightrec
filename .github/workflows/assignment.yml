@@ -1,0 +1,42 @@
+name: Issue assignment
+
+on:
+  pull_request_target:
+    types: [opened, reopened, edited, ready_for_review]
+    branches: [main]
+  issues:
+    types: [assigned, unassigned, closed, reopened]
+  schedule:
+    - cron: '23 * * * *'
+  workflow_dispatch:
+
+# Every run reconciles all open PRs, so coalescing events is safe.
+concurrency:
+  group: issue-assignment
+  cancel-in-progress: false
+
+permissions:
+  actions: read
+  contents: read
+  issues: write
+  pull-requests: write
+
+jobs:
+  reconcile:
+    if: github.repository == 'haawklabs/flightrec'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # Never check out the contribution, execute PR content or load a cache.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/heads/main
+          persist-credentials: false
+          sparse-checkout: |
+            .github/scripts/assignment.py
+            MAINTAINERS.md
+          sparse-checkout-cone-mode: false
+      - name: Check issue ownership
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I .github/scripts/assignment.py --apply
