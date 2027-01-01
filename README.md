@@ -11,6 +11,8 @@
   <a href="https://github.com/haawklabs/flightrec/actions/workflows/ci.yml"><img src="https://github.com/haawklabs/flightrec/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
   <a href="https://pkg.go.dev/github.com/haawklabs/flightrec"><img src="https://pkg.go.dev/badge/github.com/haawklabs/flightrec.svg" alt="Go Reference"></a>
   <a href="https://github.com/haawklabs/flightrec/releases"><img src="https://img.shields.io/github/v/release/haawklabs/flightrec" alt="Release"></a>
+  <a href="https://scorecard.dev/viewer/?uri=github.com/haawklabs/flightrec"><img src="https://api.scorecard.dev/projects/github.com/haawklabs/flightrec/badge" alt="OpenSSF Scorecard"></a>
+  <a href="https://www.bestpractices.dev/projects/18010"><img src="https://www.bestpractices.dev/projects/18010/badge" alt="OpenSSF Best Practices"></a>
 </p>
 
 Flightrec buffers Go `log/slog` records per request. When a checkout fails, you see the debug steps that led to the error. A healthy checkout normally leaves one summary line. The core uses only the Go standard library.
