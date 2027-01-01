@@ -10,6 +10,7 @@ import (
 	"errors"
 	"flag"
 	"io"
+	"log"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -751,6 +752,113 @@ func TestInFlightEndReportsOutcome(t *testing.T) {
 	end := lines[len(lines)-1]
 	if len(lines) != 3 || end["msg"] != "request completed" || end["status"] != float64(504) {
 		t.Errorf("lines %v", lines)
+	}
+}
+
+func TestHTTPPanicAfterInFlightReportsResponseStatus(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		write func(http.ResponseWriter)
+		want  int
+	}{
+		{"explicit", func(w http.ResponseWriter) { w.WriteHeader(http.StatusNotFound) }, http.StatusNotFound},
+		{"implicit", func(w http.ResponseWriter) { _, _ = io.WriteString(w, "partial response") }, http.StatusOK},
+		{"unwritten", func(http.ResponseWriter) {}, http.StatusInternalServerError},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var out lineBuffer
+			rec := inFlightRecorder(&out, Options{})
+			log := slog.New(rec)
+			handler := HTTPMiddleware(rec)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				log.DebugContext(r.Context(), "detail")
+				tt.write(w)
+				rec.state.sweepInFlight()
+				panic("handler panic")
+			}))
+			var recovered any
+			func() {
+				defer func() { recovered = recover() }()
+				handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/panic", nil))
+			}()
+			if recovered != "handler panic" {
+				t.Errorf("recovered %v, want handler panic", recovered)
+			}
+			lines := out.lines(t)
+			if len(lines) != 3 {
+				t.Fatalf("want three log records, got %v", lines)
+			}
+			end := lines[2]
+			if end["msg"] != "request completed" || end["status"] != float64(tt.want) ||
+				end["flightrec.flush_reason"] != "slow_request" {
+				t.Errorf("closing line = %v, want status %d and original slow_request reason", end, tt.want)
+			}
+		})
+	}
+}
+
+func TestHTTPReadFromBeforeInFlightPanic(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		body   string
+		status int
+		want   int
+	}{
+		{name: "empty copy", want: http.StatusInternalServerError},
+		{name: "empty copy then explicit status", status: http.StatusNotFound, want: http.StatusNotFound},
+		{name: "nonempty copy", body: "partial response", want: http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var out lineBuffer
+			rec := inFlightRecorder(&out, Options{})
+			logger := slog.New(rec)
+			handler := HTTPMiddleware(rec)(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				logger.DebugContext(r.Context(), "detail")
+				if _, ok := w.(io.ReaderFrom); !ok {
+					t.Error("response writer must support ReaderFrom")
+				}
+				// A LimitReader has no WriteTo, so io.Copy calls the writer's ReadFrom.
+				if n, err := io.Copy(w, io.LimitReader(strings.NewReader(tc.body), int64(len(tc.body))+1)); err != nil || n != int64(len(tc.body)) {
+					t.Errorf("copy = %d, %v; want %d, nil", n, err, len(tc.body))
+				}
+				if tc.status != 0 {
+					w.WriteHeader(tc.status)
+				}
+				rec.state.sweepInFlight()
+				panic("handler panic")
+			}))
+			server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				defer func() {
+					if recovered := recover(); recovered != "handler panic" {
+						t.Errorf("recovered %v, want handler panic", recovered)
+					}
+					w.WriteHeader(http.StatusInternalServerError)
+				}()
+				handler.ServeHTTP(w, r)
+			}))
+			// Recovery after a committed status attempts a second WriteHeader.
+			server.Config.ErrorLog = log.New(io.Discard, "", 0)
+			server.Start()
+			defer server.Close()
+
+			response, err := server.Client().Get(server.URL + "/panic")
+			if err != nil {
+				t.Fatal(err)
+			}
+			response.Body.Close()
+			if response.StatusCode != tc.want {
+				t.Errorf("response status = %d, want %d", response.StatusCode, tc.want)
+			}
+
+			lines := out.lines(t)
+			if len(lines) != 3 {
+				t.Fatalf("want three log records, got %v", lines)
+			}
+			end := lines[2]
+			if end["msg"] != "request completed" || end["status"] != float64(tc.want) ||
+				end["flightrec.flush_reason"] != "slow_request" {
+				t.Errorf("closing line = %v, want status %d and original slow_request reason", end, tc.want)
+			}
+		})
 	}
 }
 

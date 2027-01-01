@@ -124,9 +124,13 @@ func HTTPMiddleware(rec *Recorder) func(http.Handler) http.Handler {
 						sc.End(ctx, sw.status)
 						panic(p)
 					}
+					status := sw.status
+					if !sw.wroteHeader {
+						status = http.StatusInternalServerError
+					}
 					// Deferred: an observer that panics must not leave the
 					// scope open.
-					defer sc.End(ctx, http.StatusInternalServerError)
+					defer sc.End(ctx, status)
 					sc.Trigger("panic")
 					sw.finishPanic()
 					panic(p)
@@ -284,7 +288,7 @@ func (w *statusResponseWriter) hijack() (net.Conn, *bufio.ReadWriter, error) {
 
 func (w *statusResponseWriter) readFrom(r io.Reader) (int64, error) {
 	if !w.wroteHeader {
-		if w.scope != nil && w.scope.state.opts.FlushOnStatus != nil {
+		if w.scope != nil && (w.scope.state.opts.FlushOnStatus != nil || w.scope.state.opts.InFlightAfter > 0) {
 			// An empty source sends no headers, and the handler can still
 			// choose a status. The wrapped source rules out sendfile.
 			r = &firstReader{r: r, w: w}

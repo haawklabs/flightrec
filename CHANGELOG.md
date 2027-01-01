@@ -22,6 +22,7 @@ This release updates the core module only. The gRPC, OpenTelemetry, Redis and NA
 
 ### Fixed
 - Respect `MaxPerScope` when a large record replaces many smaller records, including the memory used by empty buffer slots.
+- Keep the HTTP status already sent when an in-flight request panics. An empty response copy leaves the final status open.
 
 ## [v0.11.0] - 2026-12-23
 
